@@ -15,7 +15,7 @@ import { goalProgress, monthlyBillTotal, upcomingBills } from './wallet';
 import type { ChatMessage } from './types';
 
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MODEL = 'gemini-2.5-flash';
+const MODEL = 'gemini-3.5-flash-lite';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -300,7 +300,9 @@ export const verifyKey = async (key: string) => {
       })
     });
 
-    return res.ok ? null : `Key rejected (HTTP ${res.status}).`;
+    if (res.ok) return null;
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    return body?.error?.message ?? `Key rejected (HTTP ${res.status}).`;
   } catch {
     return 'Could not reach Gemini.';
   }
