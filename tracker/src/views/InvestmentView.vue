@@ -15,6 +15,8 @@ import {
   defaultExpenseAccount,
   deleteRecurring,
   deleteTx,
+  knownMonths,
+  loadKnownMonths,
   loadMonth,
   saveRecurring,
   store,
@@ -26,7 +28,7 @@ import {
  * reported separately from expenses. SIPs are fixed monthly amounts, so they are
  * defined once as recurring items and posted each month with one tap.
  */
-const ym = currentMonth();
+const ym = ref(currentMonth());
 const toast = ref('');
 
 const categoryId = ref<string | null>(null);
@@ -51,14 +53,19 @@ const sipDay = ref('1');
 const sipCategory = ref<string | null>(null);
 
 onMounted(async () => {
-  await loadMonth(ym);
+  await Promise.all([loadKnownMonths(), loadMonth(ym.value)]);
   const cats = categoriesOf('investment');
   categoryId.value = cats[0]?.id ?? null;
   sipCategory.value = cats[0]?.id ?? null;
 });
 
+const pickMonth = async (m: string) => {
+  ym.value = m;
+  await loadMonth(m);
+};
+
 const cats = computed(() => categoriesOf('investment'));
-const rows = computed(() => txOf(ym).filter((t) => t.kind === 'investment'));
+const rows = computed(() => txOf(ym.value).filter((t) => t.kind === 'investment'));
 const total = computed(() => rows.value.reduce((s, t) => s + t.amount, 0));
 const sips = computed(() => store.recurring.filter((r) => r.kind === 'investment' && r.active));
 const sipTotal = computed(() => sips.value.reduce((s, r) => s + r.amount, 0));
@@ -93,6 +100,9 @@ const save = async () => {
 
   if (!tx) return;
 
+  // Switch to the entry's month so it is always visible right after adding
+  const entryMonth = date.value.slice(0, 7);
+  await pickMonth(entryMonth);
   flash(`Invested ${money(value)}`);
   note.value = '';
   amount.value = '';
@@ -109,7 +119,7 @@ const saveSip = async () => {
     amount: value,
     every_n_months: 1,
     day_of_month: Math.min(28, Math.max(1, Number(sipDay.value) || 1)),
-    anchor_month: `${ym}-01`,
+    anchor_month: `${ym.value}-01`,
     active: true
   });
 
@@ -120,7 +130,7 @@ const saveSip = async () => {
 };
 
 const post = async () => {
-  const n = await applyRecurring(ym);
+  const n = await applyRecurring(ym.value);
   flash(n ? `Posted ${n} item${n > 1 ? 's' : ''}` : 'Already up to date');
 };
 </script>
@@ -129,10 +139,17 @@ const post = async () => {
   <div class="screen">
     <TopBar title="Investment" :subtitle="monthLabel(ym)" back="/" />
 
+    <!-- Month switcher so investments added to earlier months are always reachable -->
+    <div class="months">
+      <button v-for="m in knownMonths" :key="m" class="chip" :class="{ on: m === ym }" @click="pickMonth(m)">
+        {{ monthLabel(m) }}
+      </button>
+    </div>
+
     <div class="stat-hero t-invest">
       <div class="grid2">
         <div>
-          <div class="k">Invested this month</div>
+          <div class="k">Invested in {{ monthLabel(ym) }}</div>
           <div class="v">{{ money(total) }}</div>
         </div>
         <div>
@@ -247,9 +264,9 @@ const post = async () => {
       </button>
     </div>
 
-    <div class="section-title">This month</div>
+    <div class="section-title">{{ monthLabel(ym) }}</div>
 
-    <div v-if="!rows.length" class="empty tiny">Nothing invested yet this month.</div>
+    <div v-if="!rows.length" class="empty tiny">Nothing invested in {{ monthLabel(ym) }}.</div>
 
     <div v-else class="panel list">
       <div v-for="t in rows" :key="t.id" class="item t-invest">

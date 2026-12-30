@@ -15,6 +15,8 @@ import {
   defaultIncomeAccount,
   deleteRecurring,
   deleteTx,
+  knownMonths,
+  loadKnownMonths,
   loadMonth,
   saveRecurring,
   store,
@@ -26,7 +28,7 @@ import {
  * one-off arrivals (someone sent money). Fixed streams live in ft_recurring and
  * are posted into the month with one tap.
  */
-const ym = currentMonth();
+const ym = ref(currentMonth());
 const toast = ref('');
 
 // one-off income
@@ -53,14 +55,19 @@ const streamCategory = ref<string | null>(null);
 const newCategory = ref('');
 
 onMounted(async () => {
-  await loadMonth(ym);
+  await Promise.all([loadKnownMonths(), loadMonth(ym.value)]);
   const cats = categoriesOf('income');
   categoryId.value = cats[0]?.id ?? null;
   streamCategory.value = cats[0]?.id ?? null;
 });
 
+const pickMonth = async (m: string) => {
+  ym.value = m;
+  await loadMonth(m);
+};
+
 const incomeCategories = computed(() => categoriesOf('income'));
-const rows = computed(() => txOf(ym).filter((t) => t.kind === 'income'));
+const rows = computed(() => txOf(ym.value).filter((t) => t.kind === 'income'));
 const total = computed(() => rows.value.reduce((s, t) => s + t.amount, 0));
 const streams = computed(() => store.recurring.filter((r) => r.kind === 'income' && r.active));
 
@@ -93,6 +100,7 @@ const save = async () => {
 
   if (!tx) return;
 
+  await pickMonth(date.value.slice(0, 7));
   flash(`Added ${money(value)}`);
   note.value = '';
   amount.value = '';
@@ -109,7 +117,7 @@ const saveStream = async () => {
     amount: value,
     every_n_months: 1,
     day_of_month: Math.min(28, Math.max(1, Number(streamDay.value) || 1)),
-    anchor_month: `${ym}-01`,
+    anchor_month: `${ym.value}-01`,
     active: true
   });
 
@@ -120,7 +128,7 @@ const saveStream = async () => {
 };
 
 const post = async () => {
-  const n = await applyRecurring(ym);
+  const n = await applyRecurring(ym.value);
   flash(n ? `Posted ${n} item${n > 1 ? 's' : ''}` : 'Already up to date');
 };
 
@@ -135,8 +143,14 @@ const showNewCat = ref(false);
   <div class="screen">
     <TopBar title="Income" :subtitle="monthLabel(ym)" back="/" />
 
+    <div class="months">
+      <button v-for="m in knownMonths" :key="m" class="chip" :class="{ on: m === ym }" @click="pickMonth(m)">
+        {{ monthLabel(m) }}
+      </button>
+    </div>
+
     <div class="stat-hero t-income">
-      <div class="k">Received this month</div>
+      <div class="k">Received in {{ monthLabel(ym) }}</div>
       <div class="v">{{ money(total) }}</div>
       <div class="sub">{{ rows.length }} {{ rows.length === 1 ? 'entry' : 'entries' }}</div>
     </div>
@@ -248,9 +262,9 @@ const showNewCat = ref(false);
       </div>
     </div>
 
-    <div class="section-title">This month</div>
+    <div class="section-title">{{ monthLabel(ym) }}</div>
 
-    <div v-if="!rows.length" class="empty tiny">No income recorded yet.</div>
+    <div v-if="!rows.length" class="empty tiny">No income recorded in {{ monthLabel(ym) }}.</div>
 
     <div v-else class="panel list">
       <div v-for="t in rows" :key="t.id" class="item t-income">

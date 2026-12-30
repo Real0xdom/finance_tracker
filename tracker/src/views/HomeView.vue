@@ -5,7 +5,16 @@ import Icon from '../components/Icon.vue';
 import TopBar from '../components/TopBar.vue';
 import { summarize } from '../lib/analytics';
 import { currentMonth, dayLabel, money, monthLabel } from '../lib/format';
-import { accountById, categoryById, loadMonth, outstandingLendings, store, txOf } from '../lib/store';
+import {
+  accountBalances,
+  accountById,
+  activeAccounts,
+  categoryById,
+  loadMonth,
+  outstandingLendings,
+  store,
+  txOf
+} from '../lib/store';
 import { upcomingBills } from '../lib/wallet';
 
 const router = useRouter();
@@ -46,6 +55,12 @@ const budget = computed(() => {
   };
 });
 
+const totalBankBalance = computed(() =>
+  activeAccounts.value
+    .filter((a) => a.type !== 'credit_card')
+    .reduce((sum, a) => sum + (accountBalances.value[a.id] ?? 0), 0)
+);
+
 const nextBill = computed(() => upcomingBills(store.bills, 14)[0] ?? null);
 
 const incomeGoal = computed(() => {
@@ -74,20 +89,31 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       <span class="pill">{{ s.count }} entries</span>
     </TopBar>
 
-    <!-- hero: what you kept this month, and the budget if one is set -->
-    <section class="hero">
-      <div class="k">Net kept this month</div>
-      <div class="big">{{ money(s.net) }}</div>
+    <!-- hero: live bank/cash balance (when accounts exist) + this month's cashflow -->
+    <section class="hero" style="cursor: pointer" @click="router.push('/wallet')">
+      <template v-if="activeAccounts.length">
+        <div class="k">Total bank &amp; cash balance</div>
+        <div class="big">{{ money(totalBankBalance) }}</div>
+      </template>
+      <template v-else>
+        <div class="k">{{ monthLabel(ym) }} cashflow (Income − Spent)</div>
+        <div class="big">{{ money(s.net) }}</div>
+      </template>
 
       <div class="split">
         <div>
-          <div class="k">Income</div>
+          <div class="k">{{ monthLabel(ym) }} income</div>
           <div class="v">{{ money(s.income) }}</div>
         </div>
         <div>
-          <div class="k">Spent</div>
+          <div class="k">{{ monthLabel(ym) }} spent</div>
           <div class="v">{{ money(s.expense) }}</div>
         </div>
+      </div>
+
+      <div v-if="activeAccounts.length" class="row" style="position: relative; z-index: 1; justify-content: space-between; margin-top: 10px">
+        <span class="k">{{ monthLabel(ym) }} cashflow: {{ money(s.net) }}</span>
+        <span class="k">Tap for accounts ›</span>
       </div>
 
       <div v-if="budget" style="position: relative; z-index: 1; margin-top: 14px">
