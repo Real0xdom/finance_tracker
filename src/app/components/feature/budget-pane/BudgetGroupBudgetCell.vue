@@ -18,6 +18,11 @@
       :actions="
         () => [
           {
+            id: 'add-transaction',
+            label: t('finance.transaction.cellAction'),
+            handle: () => transactionDialog.show(budget.id, state.activeYear, month)
+          },
+          {
             id: 'fill-row',
             label: t('feature.budgetPane.fillRow'),
             handle: () => fillBudget(budget.id, budget.values[month])
@@ -44,6 +49,7 @@
 <script lang="ts" setup>
 import CellMenu from '@components/base/cell-menu/CellMenu.vue';
 import CurrencyCell from '@components/base/currency-cell/CurrencyCell.vue';
+import { useTransactionDialog } from '@components/feature/transaction-dialog/useTransactionDialog.ts';
 import { useStateUtils } from '@composables/state-utils/useStateUtils.ts';
 import { useMonthNames } from '@composables/time/useMonthNames.ts';
 import { useDataStore } from '@store/state';
@@ -63,7 +69,8 @@ defineProps<{
   budget: DeepReadonly<Budget>;
 }>();
 
-const { setBudget, fillBudget } = useDataStore();
+const { setBudget, fillBudget, state } = useDataStore();
+const transactionDialog = useTransactionDialog();
 const { isCurrentMonth } = useStateUtils();
 const monthNames = useMonthNames();
 const { t } = useI18n();

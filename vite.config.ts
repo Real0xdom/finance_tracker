@@ -1,3 +1,4 @@
+import { devApiPlugin } from './plugins/vite-plugin-dev-api/devApiPlugin.ts';
 import { minifyHtmlPlugin } from './plugins/vite-plugin-minify-html/minifyHtmlPlugin.ts';
 import { minifyJsonPlugin } from './plugins/vite-plugin-minify-json/minifyJsonPlugin.ts';
 import vue from '@vitejs/plugin-vue';
@@ -38,6 +39,7 @@ export default defineConfig(({ mode }) => {
       minifyJsonPlugin(),
       minifyHtmlPlugin(),
       vue(),
+      devApiPlugin(loadEnv(mode, process.cwd(), '')),
       VitePWA({
         manifest: {
           name: 'Ocular',
@@ -91,7 +93,8 @@ export default defineConfig(({ mode }) => {
           ]
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,woff2,json}']
+          globPatterns: ['**/*.{js,css,html,woff2,json}'],
+          navigateFallbackDenylist: [/^\/api\//]
         }
       })
     ],

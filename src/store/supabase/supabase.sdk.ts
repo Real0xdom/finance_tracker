@@ -29,6 +29,13 @@ export type UpdatePasswordRequest = {
   currentPassword: string;
 };
 
+export type ApiToken = {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+};
+
 export type SupabaseStoreOptions = {
   url: string;
   anonKey: string;
@@ -176,6 +183,46 @@ export const createClient = (opt: SupabaseStoreOptions) => {
 
   const unsupported = { message: 'User management is handled via the supabase dashboard', status: 501 };
 
+  const getAccessToken = async (): Promise<string | undefined> => (await getSession())?.access_token;
+
+  const sha256Hex = async (value: string) => {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+
+  const listApiTokens = async (): Promise<StorageResponse<ApiToken[]>> => {
+    const { data, error } = await supabase
+      .from('api_tokens')
+      .select('id, name, created_at, last_used_at')
+      .order('created_at', { ascending: false });
+
+    return error ? { error: { message: error.message, status: -1 }, data: undefined } : { data: data as ApiToken[] };
+  };
+
+  /** Creates a personal access token; only its hash is stored, the plain token is returned once. */
+  const createApiToken = async (name: string): Promise<StorageResponse<{ token: string }>> => {
+    const session = await getSession();
+
+    if (!session) {
+      return { error: { message: 'Not authenticated', status: 401 }, data: undefined };
+    }
+
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const token = `ocu_${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+    const { error } = await supabase
+      .from('api_tokens')
+      .insert({ user_id: session.user.id, name, token_hash: await sha256Hex(token) });
+
+    return error ? { error: { message: error.message, status: -1 }, data: undefined } : { data: { token } };
+  };
+
+  const deleteApiToken = async (id: string): Promise<StorageResponse<undefined>> => {
+    const { error } = await supabase.from('api_tokens').delete().eq('id', id);
+    return error
+      ? { error: { message: error.message, status: -1 }, data: undefined }
+      : { data: undefined, error: undefined };
+  };
+
   const getAllUsers = async (): Promise<StorageResponse<StorageUser[]>> => ({ error: unsupported, data: undefined });
 
   const createUser = async (_body: NewStorageUser): Promise<StorageResponse<undefined>> => ({
@@ -202,6 +249,10 @@ export const createClient = (opt: SupabaseStoreOptions) => {
     getDataByKey,
     setDataByKey,
     deleteDataByKey,
+    getAccessToken,
+    listApiTokens,
+    createApiToken,
+    deleteApiToken,
     getAllUsers,
     createUser,
     updateUser,

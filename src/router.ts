@@ -28,6 +28,11 @@ export const router = createRouter({
           path: 'compare',
           name: 'dashboard.compare',
           component: () => import('./app/pages/dashboard/compare/Compare.vue')
+        },
+        {
+          path: 'ai',
+          name: 'dashboard.ai',
+          component: () => import('./app/pages/dashboard/ai/AiChat.vue')
         }
       ]
     },
@@ -40,6 +45,11 @@ export const router = createRouter({
       path: '/expenses',
       name: 'expenses',
       component: () => import('./app/pages/expenses/Expenses.vue')
+    },
+    {
+      path: '/wallet',
+      name: 'wallet',
+      component: () => import('./app/pages/wallet/WalletPage.vue')
     },
     {
       path: '/:pathMatch(.*)*',

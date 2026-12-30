@@ -3,7 +3,10 @@
     "vite.config.ts",
     "capacitor.config.ts",
     "eslint.config.mjs",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "plugins/**/*.ts",
+    "api/**/*.ts",
+    "src/store/finance/model.ts"
   ],
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",

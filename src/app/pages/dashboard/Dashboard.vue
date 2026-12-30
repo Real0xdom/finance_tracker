@@ -12,6 +12,10 @@
           }}
         </span>
       </template>
+      <template v-else-if="route.name === 'dashboard.ai'">
+        <RiSparkling2Line size="18" />
+        <span>{{ t('finance.ai.title') }}</span>
+      </template>
       <template v-else>
         <UndoButton />
         <YearToggle keyPath="page.dashboard.budgetFor" />
@@ -53,6 +57,17 @@
         />
         <span :class="$style.divider" />
         <Link
+          textual
+          size="s"
+          color="secondary"
+          to="dashboard.ai"
+          testId="view-ai"
+          :icon="RiSparkling2Line"
+          :tooltip="t('finance.ai.title')"
+          tooltipPosition="bottom"
+        />
+        <span :class="$style.divider" />
+        <Link
           v-if="appSize !== 'mobile'"
           textual
           size="s"
@@ -82,7 +97,14 @@ import ComponentTransition from '@components/misc/component-transition/Component
 import { useAppSize } from '@composables/app-size/useAppSize.ts';
 import { useSettingsStore } from '@store/settings';
 import { useDataStore } from '@store/state';
-import { RiArrowLeftRightLine, RiCalendar2Line, RiDashboardLine, RiEarthLine, RiTableLine } from '@remixicon/vue';
+import {
+  RiArrowLeftRightLine,
+  RiCalendar2Line,
+  RiDashboardLine,
+  RiEarthLine,
+  RiSparkling2Line,
+  RiTableLine
+} from '@remixicon/vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 

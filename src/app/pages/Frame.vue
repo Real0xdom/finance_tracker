@@ -45,6 +45,7 @@
         <ComponentTransition :is="Component" v-if="Component" />
       </RouterView>
     </div>
+    <TransactionDialog />
   </div>
 </template>
 
@@ -60,11 +61,12 @@ import UpdateAppButton from '@app/pages/navigation/update/UpdateAppButton.vue';
 import ChangeYearButton from '@app/pages/navigation/year/ChangeYearButton.vue';
 import Link from '@components/base/link/Link.vue';
 import StatusBar from '@components/feature/status-bar/StatusBar.vue';
+import TransactionDialog from '@components/feature/transaction-dialog/TransactionDialog.vue';
 import ComponentTransition from '@components/misc/component-transition/ComponentTransition.vue';
 import { useAppSize } from '@composables/app-size/useAppSize.ts';
 import { useSquircle } from '@composables/squircle/useSquircle.ts';
 import { useStorage } from '@store/storage/useStorage.ts';
-import { RiDonutChartLine, RiHandCoinLine, RiShoppingBagLine } from '@remixicon/vue';
+import { RiDonutChartLine, RiHandCoinLine, RiShoppingBagLine, RiWallet3Line } from '@remixicon/vue';
 import { computed, ref, useCssModule, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ClassNames } from '@utils/types.ts';
@@ -97,7 +99,8 @@ useSquircle(frame, () => (['minimized', 'mobile'].includes(appSize.value) ? 0 : 
 const buttons = computed((): FrameButton[] => [
   { icon: RiDonutChartLine, name: 'dashboard', tooltip: t('page.dashboard.overview.title'), class: styles.dashboard },
   { icon: RiHandCoinLine, name: 'income', tooltip: t('page.income.title'), class: styles.income },
-  { icon: RiShoppingBagLine, name: 'expenses', tooltip: t('page.expenses.title'), class: styles.expenses }
+  { icon: RiShoppingBagLine, name: 'expenses', tooltip: t('page.expenses.title'), class: styles.expenses },
+  { icon: RiWallet3Line, name: 'wallet', tooltip: t('finance.wallet.title'), class: styles.wallet }
 ]);
 </script>
 
@@ -200,6 +203,10 @@ const buttons = computed((): FrameButton[] => [
       }
 
       &.expenses {
+        order: 4;
+      }
+
+      &.wallet {
         order: 4;
       }
 

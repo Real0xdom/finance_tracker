@@ -164,8 +164,10 @@
         "sameAs": "\"{name}\" same as in {year} ({absolute})",
         "toggleControls": "Toggle controls",
         "comparingYearWithYear": "Comparing {a} with {b}"
-      }
-    }
+      },
+      "ai": {}
+    },
+    "wallet": {}
   },
   "feature": {
     "budgetGroup": {
@@ -359,6 +361,167 @@
     },
     "undoButton": {
       "undo": "Undo last action"
+    }
+  },
+  "finance": {
+    "common": {
+      "amount": "Amount",
+      "date": "Date",
+      "note": "Note",
+      "name": "Name",
+      "add": "Add",
+      "save": "Save",
+      "none": "None",
+      "dueDay": "Due day (1-31)"
+    },
+    "kind": {
+      "expense": "Expense",
+      "income": "Income",
+      "transfer": "Transfer"
+    },
+    "accountType": {
+      "cash": "Cash",
+      "bank": "Bank",
+      "credit_card": "Credit card"
+    },
+    "purpose": {
+      "daily_spending": "Daily spending",
+      "savings": "Savings",
+      "emergency_fund": "Emergency fund",
+      "salary": "Salary account",
+      "bills": "Bills & subscriptions",
+      "other": "Other"
+    },
+    "billKind": {
+      "subscription": "Subscription",
+      "credit_card": "Credit card bill",
+      "bill": "Bill",
+      "emi": "EMI / Loan"
+    },
+    "frequency": {
+      "monthly": "Monthly",
+      "yearly": "Yearly"
+    },
+    "goalCategory": {
+      "emergency_fund": "Emergency fund",
+      "trip": "Trip",
+      "purchase": "Purchase",
+      "investment": "Investment",
+      "other": "Other"
+    },
+    "transaction": {
+      "cellAction": "Add with payment method…",
+      "addExpense": "Add expense",
+      "addIncome": "Add income",
+      "notePlaceholder": "e.g. Swiggy order",
+      "inThisCell": "Entries this month",
+      "untracked": "Untracked (typed directly into the cell)"
+    },
+    "wallet": {
+      "title": "Wallet & goals"
+    },
+    "targets": {
+      "title": "Monthly targets",
+      "income": "Income in {month}",
+      "savings": "Savings this month",
+      "reached": "Target reached 🎉",
+      "missing": "{amount} to go",
+      "setIncome": "Monthly income target",
+      "setSavings": "Monthly savings target"
+    },
+    "accounts": {
+      "title": "Accounts",
+      "add": "Add account",
+      "edit": "Edit account",
+      "namePlaceholder": "e.g. Kotak",
+      "type": "Type",
+      "purpose": "Used for",
+      "openingBalance": "Current / opening balance",
+      "openingDebt": "Current amount owed",
+      "creditLimit": "Credit limit",
+      "defaultExpense": "Default for expenses",
+      "defaultIncome": "Default for income collection",
+      "badgeSpend": "spend",
+      "badgeIncome": "income",
+      "dueOn": "bill due on {day}",
+      "owed": "owed"
+    },
+    "bills": {
+      "title": "Bills & subscriptions",
+      "add": "Add bill",
+      "edit": "Edit bill",
+      "namePlaceholder": "e.g. Netflix",
+      "kind": "Kind",
+      "chargedTo": "Charged to",
+      "frequency": "Frequency",
+      "dueMonth": "Due month",
+      "active": "Active",
+      "empty": "No bills yet. Add credit card bills and subscriptions to see when they are charged.",
+      "today": "due today",
+      "inDays": "in {days} days",
+      "monthlyTotal": "Recurring cost per month"
+    },
+    "goals": {
+      "title": "Savings goals",
+      "add": "Add goal",
+      "edit": "Edit goal",
+      "namePlaceholder": "e.g. Goa trip",
+      "category": "Category",
+      "account": "Kept in",
+      "target": "Target amount",
+      "saved": "Saved so far",
+      "deadline": "Target date",
+      "empty": "No goals yet. Add your emergency fund, a trip or something to buy.",
+      "perMonth": "{amount}/month needed"
+    },
+    "transactions": {
+      "title": "Transactions",
+      "kind": "Type",
+      "budget": "Budget line",
+      "account": "Payment method",
+      "toAccount": "To account",
+      "filter": "Filter by account",
+      "all": "All accounts",
+      "empty": "No transactions yet. Add one above or from any cell on the expenses / income page."
+    },
+    "ai": {
+      "title": "AI mode",
+      "welcomeTitle": "Ask anything about your money",
+      "welcomeText": "The assistant can see your budgets, accounts, transactions, bills, goals and targets (read-only).",
+      "placeholder": "Ask about your finances…",
+      "clear": "Clear conversation",
+      "loginRequired": "Please log in to use AI mode.",
+      "failed": "Something went wrong, please try again.",
+      "suggestion1": "Where did most of my money go this year?",
+      "suggestion2": "Am I on track for my monthly income target?",
+      "suggestion3": "Which bills and subscriptions are due soon?",
+      "suggestion4": "How can I reach my savings goals faster?"
+    },
+    "api": {
+      "title": "Connect ChatGPT / MCP",
+      "intro": "Give AI assistants like ChatGPT or Claude read-only access to your finance data through the MCP endpoint below. Create a personal access token for each app; you can revoke it any time.",
+      "endpoint": "MCP endpoint",
+      "tokenName": "Token name",
+      "tokenNamePlaceholder": "e.g. ChatGPT",
+      "generate": "Generate token",
+      "copyNow": "Copy this connector URL now, it will not be shown again:",
+      "tokenOnly": "Token only (for Authorization: Bearer header):",
+      "copyUrl": "Copy URL",
+      "copyToken": "Copy token",
+      "copied": "Copied!",
+      "tokens": "Active tokens",
+      "noTokens": "No tokens yet.",
+      "createdAt": "created {date}",
+      "lastUsed": "last used {date}",
+      "neverUsed": "never used",
+      "revoke": "Revoke",
+      "howTo": "How to connect ChatGPT",
+      "step1": "In ChatGPT open Settings → Apps & Connectors → Advanced and enable Developer mode.",
+      "step2": "Click Create (new connector), give it a name like \"My finances\".",
+      "step3": "Paste the connector URL (with ?token=…) as MCP server URL and choose \"No authentication\".",
+      "step4": "In a chat, enable the connector and ask e.g. \"Summarise my spending in August\".",
+      "otherClients": "Other MCP clients (Claude, Cursor, …): use the endpoint URL with the header Authorization: Bearer YOUR_TOKEN.",
+      "setupMissing": "Could not load tokens. Make sure supabase/schema_ai.sql has been run in your supabase project."
     }
   }
 }
