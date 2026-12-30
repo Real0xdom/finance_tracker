@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import AiChatPanel from '../components/AiChatPanel.vue';
 import EChart from '../components/EChart.vue';
 import Icon from '../components/Icon.vue';
 import TopBar from '../components/TopBar.vue';
@@ -15,6 +16,7 @@ import type { EChartsOption } from 'echarts';
  * selected. Tapping a category — in the donut or the list — drills into it.
  */
 const month = computed(() => store.viewMonth);
+const mode = ref<'overview' | 'chat'>('overview');
 const drill = ref<string | null>(null);
 const analysis = ref('');
 const analysisSource = ref<'gemini' | 'local'>('local');
@@ -226,8 +228,21 @@ watch(month, () => (drill.value = null));
 
 <template>
   <div class="screen">
-    <TopBar title="Analysis" :subtitle="monthLabel(month)" />
+    <TopBar title="Analysis" :subtitle="mode === 'chat' ? 'AI Mode' : monthLabel(month)" />
 
+    <!-- Segmented toggle: Overview vs AI Chat mode -->
+    <div class="seg" role="tablist">
+      <button type="button" role="tab" :class="{ on: mode === 'overview' }" @click="mode = 'overview'">
+        <Icon name="chart" :size="16" /> Overview
+      </button>
+      <button type="button" role="tab" :class="{ on: mode === 'chat' }" @click="mode = 'chat'">
+        <Icon name="sparkle" :size="16" /> AI Chat
+      </button>
+    </div>
+
+    <AiChatPanel v-if="mode === 'chat'" />
+
+    <template v-else>
     <!-- month picker; current month is first because that is the usual question -->
     <div class="months">
       <button
@@ -362,6 +377,7 @@ watch(month, () => (drill.value = null));
         <RouterLink v-if="analysisSource === 'local'" to="/settings" class="btn sm ghost">Add Gemini key</RouterLink>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -380,5 +396,39 @@ watch(month, () => (drill.value = null));
 
 .amt {
   color: var(--text);
+}
+
+.seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.seg button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 650;
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.seg button.on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
 }
 </style>

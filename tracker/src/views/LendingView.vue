@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
+import PaymentPicker from '../components/PaymentPicker.vue';
 import TopBar from '../components/TopBar.vue';
 import { dayLabel, money, todayISO } from '../lib/format';
-import { addCategory, addTx, categoriesOf, loadLendings, loadMonth, outstandingLendings } from '../lib/store';
+import {
+  addCategory,
+  addTx,
+  categoriesOf,
+  defaultExpenseAccount,
+  loadLendings,
+  loadMonth,
+  outstandingLendings
+} from '../lib/store';
 
 /**
  * Lending is money that leaves but is expected back, so it is deliberately kept
@@ -14,9 +23,18 @@ const person = ref('');
 const amount = ref('');
 const date = ref(todayISO());
 const note = ref('');
+const accountId = ref<string | null>(defaultExpenseAccount.value?.id ?? null);
 const toast = ref('');
 const repayFor = ref<string | null>(null);
 const repayAmount = ref('');
+
+watch(
+  defaultExpenseAccount,
+  (acc) => {
+    if (!accountId.value && acc) accountId.value = acc.id;
+  },
+  { immediate: true }
+);
 
 onMounted(async () => {
   await Promise.all([loadLendings(), loadMonth(todayISO().slice(0, 7))]);
@@ -50,6 +68,7 @@ const lend = async () => {
   const tx = await addTx({
     kind: 'lending',
     categoryId: cat?.id ?? null,
+    accountId: accountId.value,
     note: note.value.trim() || person.value.trim(),
     qty: 1,
     amount: value,
@@ -110,6 +129,8 @@ const repay = async (lendId: string, who: string | null, categoryId: string | nu
         <span>Person</span>
         <input v-model="person" class="input" placeholder="Mangesh" autocapitalize="words" />
       </label>
+
+      <PaymentPicker v-model="accountId" label="Paid from" />
 
       <label class="field">
         <span>Amount</span>

@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
+import PaymentPicker from '../components/PaymentPicker.vue';
 import TopBar from '../components/TopBar.vue';
 import { dayLabel, money, todayISO } from '../lib/format';
 import {
+  accountById,
   addCategory,
   addTx,
   categoriesOf,
   categoryById,
+  defaultExpenseAccount,
   deleteTx,
   loadMonth,
   store,
@@ -25,11 +28,20 @@ import type { Category, Suggestion } from '../lib/types';
 const query = ref('');
 const date = ref(todayISO());
 const categoryId = ref<string | null>(null);
+const accountId = ref<string | null>(defaultExpenseAccount.value?.id ?? null);
 const note = ref('');
 const qty = ref('1');
 const amount = ref('');
 const toast = ref('');
 const saving = ref(false);
+
+watch(
+  defaultExpenseAccount,
+  (acc) => {
+    if (!accountId.value && acc) accountId.value = acc.id;
+  },
+  { immediate: true }
+);
 
 const searchEl = ref<HTMLInputElement>();
 const amountEl = ref<HTMLInputElement>();
@@ -121,6 +133,7 @@ const save = async () => {
   const tx = await addTx({
     kind: 'expense',
     categoryId: categoryId.value,
+    accountId: accountId.value,
     note: note.value,
     qty: Number(qty.value) || 1,
     amount: value,
@@ -242,6 +255,8 @@ const remove = async (id: string) => {
         </button>
       </div>
 
+      <PaymentPicker v-model="accountId" label="Paid with" />
+
       <label class="field">
         <span>Amount (total)</span>
         <div class="amount-field">
@@ -295,7 +310,9 @@ const remove = async (id: string) => {
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name }}</div>
           <div class="meta">
-            {{ categoryById(t.category_id)?.name }}<template v-if="t.qty !== 1"> · ×{{ t.qty }}</template>
+            {{ categoryById(t.category_id)?.name
+            }}<template v-if="accountById(t.account_id)"> · {{ accountById(t.account_id)?.name }}</template
+            ><template v-if="t.qty !== 1"> · ×{{ t.qty }}</template>
           </div>
         </div>
         <div class="amt c-expense">{{ money(t.amount) }}</div>

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import DeleteButton from '../components/DeleteButton.vue';
+import Icon from '../components/Icon.vue';
 import TopBar from '../components/TopBar.vue';
 import { currentMonth, money, monthLabel } from '../lib/format';
 import { verifyKey } from '../lib/gemini';
@@ -12,14 +13,17 @@ import {
   applyRecurring,
   categoriesOf,
   categoryById,
+  createApiToken,
+  deleteApiToken,
   deleteCategory,
   deleteRecurring,
+  listApiTokens,
   saveRecurring,
   saveSettings,
   signOut,
   store
 } from '../lib/store';
-import type { CategoryKind } from '../lib/types';
+import type { ApiToken, CategoryKind } from '../lib/types';
 
 const router = useRouter();
 const toast = ref('');
@@ -29,8 +33,79 @@ const key = ref(store.settings.gemini_api_key ?? '');
 const checking = ref(false);
 const keyNote = ref('');
 
-// budget
+// budget & income target
 const budget = ref(store.settings.monthly_budget ? String(store.settings.monthly_budget) : '');
+const incomeTarget = ref(store.settings.monthly_income_target ? String(store.settings.monthly_income_target) : '');
+
+// MCP / ChatGPT tokens
+const mcpBaseUrl = ref(store.settings.mcp_base_url ?? '');
+const tokenName = ref('ChatGPT');
+const tokens = ref<ApiToken[]>([]);
+const newToken = ref('');
+const tokenError = ref('');
+const creatingToken = ref(false);
+
+const effectiveBase = computed(() => {
+  const custom = mcpBaseUrl.value.trim().replace(/\/$/, '');
+  if (custom) return custom;
+  if (location.protocol.startsWith('http') && !/localhost|127\.0\.0\.1/.test(location.hostname)) {
+    return location.origin;
+  }
+  return 'https://YOUR-VERCEL-APP.vercel.app';
+});
+
+const mcpEndpoint = computed(() => `${effectiveBase.value}/api/mcp`);
+const connectorUrl = computed(() => (newToken.value ? `${mcpEndpoint.value}?token=${newToken.value}` : ''));
+
+const loadTokens = async () => {
+  const res = await listApiTokens();
+  if (res.error) tokenError.value = 'Run tracker/supabase/schema_v2.sql in Supabase to enable MCP tokens.';
+  else {
+    tokenError.value = '';
+    tokens.value = res.data ?? [];
+  }
+};
+
+onMounted(() => {
+  if (store.schemaV2Ready) void loadTokens();
+});
+
+const generateToken = async () => {
+  if (!tokenName.value.trim()) return;
+  creatingToken.value = true;
+  tokenError.value = '';
+  const res = await createApiToken(tokenName.value.trim());
+  creatingToken.value = false;
+  if (res.error) tokenError.value = res.error;
+  else if (res.token) {
+    newToken.value = res.token;
+    await loadTokens();
+    flash('Token generated');
+  }
+};
+
+const revokeToken = async (id: string) => {
+  const res = await deleteApiToken(id);
+  if (res.error) tokenError.value = res.error;
+  else {
+    await loadTokens();
+    flash('Token revoked');
+  }
+};
+
+const copyText = async (text: string) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    flash('Copied to clipboard');
+  } catch {
+    flash('Copy failed — select and copy manually');
+  }
+};
+
+const saveMcpUrl = async () => {
+  await saveSettings({ mcp_base_url: mcpBaseUrl.value.trim() || null });
+  flash('MCP URL saved');
+};
 
 // categories
 const catKind = ref<CategoryKind>('expense');
@@ -69,9 +144,13 @@ const saveKey = async () => {
 };
 
 const saveBudget = async () => {
-  const value = Number(budget.value);
-  await saveSettings({ monthly_budget: Number.isFinite(value) && value > 0 ? value : null });
-  flash('Saved');
+  const bVal = Number(budget.value);
+  const iVal = Number(incomeTarget.value);
+  await saveSettings({
+    monthly_budget: Number.isFinite(bVal) && bVal > 0 ? bVal : null,
+    monthly_income_target: Number.isFinite(iVal) && iVal > 0 ? iVal : null
+  });
+  flash('Targets saved');
 };
 
 const addCat = async () => {
@@ -173,15 +252,92 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
       </p>
     </div>
 
-    <!-- budget -->
-    <div class="section-title">Monthly target</div>
+    <!-- targets -->
+    <div class="section-title">Monthly targets</div>
 
     <div class="panel">
-      <div class="row">
-        <input v-model="budget" class="input" inputmode="decimal" placeholder="e.g. 40000" />
-        <button class="btn sm primary" @click="saveBudget">Save</button>
+      <div class="grid2">
+        <label class="field">
+          <span>Income target</span>
+          <input v-model="incomeTarget" class="input" inputmode="decimal" placeholder="e.g. 100000" />
+        </label>
+        <label class="field">
+          <span>Spending budget</span>
+          <input v-model="budget" class="input" inputmode="decimal" placeholder="e.g. 40000" />
+        </label>
       </div>
-      <p class="muted tiny" style="margin: 10px 0 0">Used as context for the analysis. Leave blank for none.</p>
+      <button class="btn primary block" @click="saveBudget">Save targets</button>
+      <p class="muted tiny" style="margin: 10px 0 0">Shown on Home, Wallet, and used as context by AI Chat.</p>
+    </div>
+
+    <!-- ChatGPT / MCP connection -->
+    <div class="section-title">Connect ChatGPT / MCP</div>
+
+    <div class="panel">
+      <p class="muted tiny" style="margin: 0 0 12px">
+        Give ChatGPT, Claude, or any MCP client read-only access to all your phone app data (expenses, banks, bills,
+        goals, and targets).
+      </p>
+
+      <label class="field">
+        <span>Your deployed Vercel URL</span>
+        <div class="row">
+          <input v-model="mcpBaseUrl" class="input" placeholder="https://your-app.vercel.app" autocapitalize="none" />
+          <button class="btn sm" @click="saveMcpUrl">Save</button>
+        </div>
+      </label>
+
+      <label class="field">
+        <span>New access token</span>
+        <div class="row">
+          <input v-model="tokenName" class="input" placeholder="e.g. ChatGPT" />
+          <button class="btn sm primary" :disabled="creatingToken || !tokenName.trim()" @click="generateToken">
+            <Icon name="plug" :size="15" /> Generate
+          </button>
+        </div>
+      </label>
+
+      <div v-if="newToken" class="token-box">
+        <div class="tiny" style="font-weight: 700; color: var(--income)">Copy now — shown only once:</div>
+        <div class="row" style="margin-top: 6px">
+          <code class="token-code">{{ connectorUrl }}</code>
+          <button class="btn sm" aria-label="Copy URL" @click="copyText(connectorUrl)">
+            <Icon name="copy" :size="15" />
+          </button>
+        </div>
+        <div class="tiny muted" style="margin-top: 8px">Bearer token (for Claude / Cursor):</div>
+        <div class="row" style="margin-top: 4px">
+          <code class="token-code">{{ newToken }}</code>
+          <button class="btn sm" aria-label="Copy token" @click="copyText(newToken)">
+            <Icon name="copy" :size="15" />
+          </button>
+        </div>
+      </div>
+
+      <p v-if="tokenError" class="tiny c-expense" style="margin: 8px 0 0">{{ tokenError }}</p>
+
+      <div v-if="tokens.length" class="list" style="margin-top: 10px">
+        <div v-for="tok in tokens" :key="tok.id" class="item">
+          <div class="body">
+            <div class="title">{{ tok.name }}</div>
+            <div class="meta">
+              Created {{ tok.created_at.slice(0, 10) }} ·
+              {{ tok.last_used_at ? `last used ${tok.last_used_at.slice(0, 10)}` : 'never used' }}
+            </div>
+          </div>
+          <DeleteButton label="Revoke token" @confirm="revokeToken(tok.id)" />
+        </div>
+      </div>
+
+      <details class="mcp-help">
+        <summary>How to connect ChatGPT</summary>
+        <ol class="tiny muted">
+          <li>Deploy this repo to Vercel (with <code>OCULAR_SUPABASE_URL</code> &amp; <code>OCULAR_SUPABASE_ANON_KEY</code> env vars) and paste your Vercel URL above.</li>
+          <li>In ChatGPT: <strong>Settings → Apps &amp; Connectors → Advanced</strong> → enable <strong>Developer mode</strong>.</li>
+          <li>Click <strong>Create</strong>, paste the connector URL (with <code>?token=…</code>) as MCP Server URL, and pick <strong>No authentication</strong>.</li>
+          <li>Enable the connector in a chat and ask anything about your spending, banks, bills, or goals.</li>
+        </ol>
+      </details>
     </div>
 
     <!-- recurring -->
@@ -288,3 +444,41 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
     <div v-if="toast" class="toast">{{ toast }}</div>
   </div>
 </template>
+
+<style scoped>
+.token-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--income-soft);
+}
+
+.token-code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.mcp-help {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.mcp-help summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.mcp-help ol {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+</style>

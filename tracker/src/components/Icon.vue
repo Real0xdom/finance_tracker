@@ -5,6 +5,7 @@
  */
 export type IconName =
   | 'home'
+  | 'wallet'
   | 'plus'
   | 'chart'
   | 'settings'
@@ -21,7 +22,15 @@ export type IconName =
   | 'check'
   | 'x'
   | 'repeat'
-  | 'search';
+  | 'search'
+  | 'bank'
+  | 'card'
+  | 'cash'
+  | 'send'
+  | 'flag'
+  | 'plug'
+  | 'copy'
+  | 'edit';
 
 withDefaults(defineProps<{ name: IconName; size?: number | string; stroke?: number }>(), {
   size: 22,
@@ -45,6 +54,11 @@ withDefaults(defineProps<{ name: IconName; size?: number | string; stroke?: numb
     <template v-if="name === 'home'">
       <path d="M3 10.5 12 3l9 7.5" />
       <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
+    </template>
+    <template v-else-if="name === 'wallet'">
+      <path d="M3 7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+      <path d="M16 12h4" />
+      <circle cx="16" cy="12" r="1" fill="currentColor" />
     </template>
     <template v-else-if="name === 'plus'">
       <path d="M12 5v14M5 12h14" />
@@ -103,6 +117,33 @@ withDefaults(defineProps<{ name: IconName; size?: number | string; stroke?: numb
     <template v-else-if="name === 'search'">
       <circle cx="11" cy="11" r="7" />
       <path d="m21 21-4.3-4.3" />
+    </template>
+    <template v-else-if="name === 'bank'">
+      <path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M2 18h20M12 3 2 9h20L12 3z" />
+    </template>
+    <template v-else-if="name === 'card'">
+      <rect x="2" y="5" width="20" height="14" rx="2" />
+      <path d="M2 10h20M6 15h4" />
+    </template>
+    <template v-else-if="name === 'cash'">
+      <rect x="2" y="6" width="20" height="12" rx="2" />
+      <circle cx="12" cy="12" r="3" />
+    </template>
+    <template v-else-if="name === 'send'">
+      <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
+    </template>
+    <template v-else-if="name === 'flag'">
+      <path d="M4 21V4m0 0h11l-2 4 2 4H4" />
+    </template>
+    <template v-else-if="name === 'plug'">
+      <path d="M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8h12z" />
+    </template>
+    <template v-else-if="name === 'copy'">
+      <rect x="9" y="9" width="13" height="13" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </template>
+    <template v-else-if="name === 'edit'">
+      <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
     </template>
   </svg>
 </template>

@@ -43,7 +43,7 @@ onMounted(async () => {
 
 const tabs = [
   { to: '/', name: 'home', label: 'Home', icon: 'home' },
-  { to: '/income', name: 'income', label: 'Income', icon: 'income' },
+  { to: '/wallet', name: 'wallet', label: 'Wallet', icon: 'wallet' },
   { to: '/analysis', name: 'analysis', label: 'Analysis', icon: 'chart' },
   { to: '/settings', name: 'settings', label: 'Settings', icon: 'settings' }
 ] as const;

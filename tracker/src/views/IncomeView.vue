@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
+import PaymentPicker from '../components/PaymentPicker.vue';
 import TopBar from '../components/TopBar.vue';
 import { currentMonth, dayLabel, money, monthLabel, todayISO } from '../lib/format';
 import {
+  accountById,
   addCategory,
   addTx,
   applyRecurring,
   categoriesOf,
   categoryById,
+  defaultIncomeAccount,
   deleteRecurring,
   deleteTx,
   loadMonth,
@@ -28,9 +31,18 @@ const toast = ref('');
 
 // one-off income
 const categoryId = ref<string | null>(null);
+const accountId = ref<string | null>(defaultIncomeAccount.value?.id ?? null);
 const note = ref('');
 const amount = ref('');
 const date = ref(todayISO());
+
+watch(
+  defaultIncomeAccount,
+  (acc) => {
+    if (!accountId.value && acc) accountId.value = acc.id;
+  },
+  { immediate: true }
+);
 
 // new fixed stream
 const showStream = ref(false);
@@ -72,6 +84,7 @@ const save = async () => {
   const tx = await addTx({
     kind: 'income',
     categoryId: categoryId.value,
+    accountId: accountId.value,
     note: note.value,
     qty: 1,
     amount: value,
@@ -151,6 +164,8 @@ const showNewCat = ref(false);
         <input v-model="newCategory" class="input" placeholder="New category name" @keyup.enter="addCat" />
         <button class="btn sm primary" :disabled="!newCategory.trim()" @click="addCat">Add</button>
       </div>
+
+      <PaymentPicker v-model="accountId" label="Received into" />
 
       <label class="field">
         <span>Amount</span>
@@ -242,7 +257,11 @@ const showNewCat = ref(false);
         <span class="avatar">{{ (categoryById(t.category_id)?.name ?? '?').charAt(0) }}</span>
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name }}</div>
-          <div class="meta">{{ categoryById(t.category_id)?.name }} · {{ dayLabel(t.occurred_on) }}</div>
+          <div class="meta">
+            {{ categoryById(t.category_id)?.name
+            }}<template v-if="accountById(t.account_id)"> · {{ accountById(t.account_id)?.name }}</template> ·
+            {{ dayLabel(t.occurred_on) }}
+          </div>
         </div>
         <div class="amt c-income">+{{ money(t.amount) }}</div>
         <DeleteButton @confirm="remove(t.id)" />

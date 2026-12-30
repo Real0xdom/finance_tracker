@@ -5,7 +5,8 @@ import Icon from '../components/Icon.vue';
 import TopBar from '../components/TopBar.vue';
 import { summarize } from '../lib/analytics';
 import { currentMonth, dayLabel, money, monthLabel } from '../lib/format';
-import { categoryById, loadMonth, outstandingLendings, store, txOf } from '../lib/store';
+import { accountById, categoryById, loadMonth, outstandingLendings, store, txOf } from '../lib/store';
+import { upcomingBills } from '../lib/wallet';
 
 const router = useRouter();
 const ym = currentMonth();
@@ -43,6 +44,14 @@ const budget = computed(() => {
     perDayLeft: left > 0 ? left / daysLeft : 0,
     daysLeft
   };
+});
+
+const nextBill = computed(() => upcomingBills(store.bills, 14)[0] ?? null);
+
+const incomeGoal = computed(() => {
+  const target = store.settings.monthly_income_target;
+  if (!target) return null;
+  return { target, pct: Math.min(100, (s.value.income / target) * 100) };
 });
 
 const sign = (kind: string) => (kind === 'income' || kind === 'repayment' ? '+' : '−');
@@ -116,7 +125,18 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       </RouterLink>
     </div>
 
-    <div class="section-title">This month</div>
+      <div v-if="nextBill" class="panel row" style="margin-top: 12px; cursor: pointer" @click="router.push('/wallet')">
+        <span class="avatar t-expense"><Icon name="calendar" :size="18" /></span>
+        <div style="flex: 1; min-width: 0">
+          <div style="font-weight: 650">{{ nextBill.bill.name }}</div>
+          <div class="muted tiny">
+            {{ nextBill.daysLeft === 0 ? 'Due today' : `Due in ${nextBill.daysLeft} days` }} · {{ nextBill.date }}
+          </div>
+        </div>
+        <strong class="c-expense">{{ money(nextBill.bill.amount) }}</strong>
+      </div>
+
+      <div class="section-title">This month</div>
 
     <div class="cards">
       <button class="card t-expense" @click="router.push('/analysis')">
@@ -140,7 +160,9 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       <button class="card t-income" @click="router.push('/income')">
         <span class="label">Income</span>
         <span class="value">{{ money(s.income) }}</span>
-        <span class="sub">Tap to add income</span>
+        <span class="sub">
+          {{ incomeGoal ? `${Math.round(incomeGoal.pct)}% of ${money(incomeGoal.target)}` : 'Tap to add income' }}
+        </span>
       </button>
     </div>
 
@@ -161,7 +183,9 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name || 'Entry' }}</div>
           <div class="meta">
-            {{ categoryById(t.category_id)?.name ?? 'Uncategorised' }} · {{ dayLabel(t.occurred_on) }}
+            {{ categoryById(t.category_id)?.name ?? (t.kind === 'transfer' ? 'Transfer' : 'Uncategorised')
+            }}<template v-if="accountById(t.account_id)"> · {{ accountById(t.account_id)?.name }}</template> ·
+            {{ dayLabel(t.occurred_on) }}
           </div>
         </div>
         <div class="amt" :style="{ color: 'var(--tint)' }">{{ sign(t.kind) }}{{ money(t.amount) }}</div>
