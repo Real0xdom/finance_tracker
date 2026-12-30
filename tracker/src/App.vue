@@ -9,6 +9,9 @@ const route = useRoute();
 const router = useRouter();
 const booting = ref(true);
 
+/** Every screen opens at its top, not at the previous screen's scroll position. */
+const scrollTop = () => window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+
 /**
  * Hide the tab bar while a text field has focus: on Android the fixed bar rides up
  * on top of the keyboard and covers the field being typed into.
@@ -64,7 +67,7 @@ const tabs = [
 
   <template v-else>
     <RouterView v-slot="{ Component }">
-      <Transition name="page" mode="out-in">
+      <Transition name="page" mode="out-in" @before-enter="scrollTop">
         <component :is="Component" :key="route.name" />
       </Transition>
     </RouterView>

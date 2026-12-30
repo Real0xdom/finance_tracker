@@ -204,7 +204,7 @@ const post = async () => {
       </div>
 
       <div class="row" style="margin-bottom: 12px">
-        <input v-model="newCategory" class="input" placeholder="New category (e.g. Emergency fund)" />
+        <input v-model="newCategory" class="input" placeholder="New category" />
         <button class="btn sm" :disabled="!newCategory.trim()" @click="addCat">Add</button>
       </div>
 
