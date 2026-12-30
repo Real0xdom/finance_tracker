@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import EChart from '../components/EChart.vue';
+import Icon from '../components/Icon.vue';
+import TopBar from '../components/TopBar.vue';
 import { categoryTotals, dailyTotals, observations, summarize, topExpenses } from '../lib/analytics';
 import { dayLabel, money, moneyShort, monthLabel, shiftMonth } from '../lib/format';
 import { analyseMonth } from '../lib/gemini';
@@ -224,11 +226,7 @@ watch(month, () => (drill.value = null));
 
 <template>
   <div class="screen">
-    <div class="topbar">
-      <h1>Analysis</h1>
-      <div class="spacer"></div>
-      <span class="muted tiny">{{ monthLabel(month) }}</span>
-    </div>
+    <TopBar title="Analysis" :subtitle="monthLabel(month)" />
 
     <!-- month picker; current month is first because that is the usual question -->
     <div class="months">
@@ -243,12 +241,10 @@ watch(month, () => (drill.value = null));
       </button>
     </div>
 
-    <div class="panel">
-      <div class="k muted tiny" style="letter-spacing: 0.05em; text-transform: uppercase">Spent this month</div>
-      <div style="font-size: 32px; font-weight: 750; letter-spacing: -0.02em; color: var(--expense)">
-        {{ money(summary.expense) }}
-      </div>
-      <div class="muted tiny">{{ money(summary.perDay) }} per day over {{ summary.days }} days</div>
+    <div class="stat-hero t-expense">
+      <div class="k">Spent in {{ monthLabel(month) }}</div>
+      <div class="v">{{ money(summary.expense) }}</div>
+      <div class="sub">{{ money(summary.perDay) }} per day over {{ summary.days }} days</div>
     </div>
 
     <div class="panel">
@@ -360,8 +356,10 @@ watch(month, () => (drill.value = null));
       <p v-if="analysisNote" class="tiny" style="margin: 10px 0 0; color: var(--lend)">{{ analysisNote }}</p>
 
       <div class="row" style="margin-top: 12px">
-        <button class="btn sm" :disabled="analysing" @click="runAnalysis">Re-run</button>
-        <RouterLink v-if="analysisSource === 'local'" to="/settings" class="btn sm">Add Gemini key</RouterLink>
+        <button class="btn sm" :disabled="analysing" @click="runAnalysis">
+          <Icon name="sparkle" :size="16" /> Re-run
+        </button>
+        <RouterLink v-if="analysisSource === 'local'" to="/settings" class="btn sm ghost">Add Gemini key</RouterLink>
       </div>
     </div>
   </div>

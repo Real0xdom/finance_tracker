@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import DeleteButton from '../components/DeleteButton.vue';
+import Icon from '../components/Icon.vue';
+import TopBar from '../components/TopBar.vue';
 import { currentMonth, dayLabel, money, monthLabel, todayISO } from '../lib/format';
 import {
   addCategory,
@@ -112,34 +115,81 @@ const remove = async (id: string) => {
   await deleteTx(id);
   flash('Deleted');
 };
+const showNewCat = ref(false);
 </script>
 
 <template>
   <div class="screen">
-    <div class="topbar">
-      <button class="back" @click="$router.push('/')">‹</button>
-      <h1>Income</h1>
-      <div class="spacer"></div>
-      <span class="muted tiny">{{ monthLabel(ym) }}</span>
+    <TopBar title="Income" :subtitle="monthLabel(ym)" back="/" />
+
+    <div class="stat-hero t-income">
+      <div class="k">Received this month</div>
+      <div class="v">{{ money(total) }}</div>
+      <div class="sub">{{ rows.length }} {{ rows.length === 1 ? 'entry' : 'entries' }}</div>
     </div>
 
+    <!-- one-off income first: it is the form you use most -->
+    <div class="section-title">Add income</div>
+
     <div class="panel">
-      <div class="stat">
-        <div class="k">Received this month</div>
-        <div class="v" style="color: var(--income)">{{ money(total) }}</div>
+      <div class="chips scroll" style="margin-bottom: 12px">
+        <button
+          v-for="c in incomeCategories"
+          :key="c.id"
+          class="chip"
+          :class="{ on: c.id === categoryId }"
+          @click="categoryId = c.id"
+        >
+          {{ c.name }}
+        </button>
+        <button class="chip dashed" @click="showNewCat = !showNewCat">
+          <Icon :name="showNewCat ? 'x' : 'plus'" :size="16" /> {{ showNewCat ? 'Close' : 'New' }}
+        </button>
       </div>
+
+      <div v-if="showNewCat" class="row" style="margin-bottom: 12px">
+        <input v-model="newCategory" class="input" placeholder="New category name" @keyup.enter="addCat" />
+        <button class="btn sm primary" :disabled="!newCategory.trim()" @click="addCat">Add</button>
+      </div>
+
+      <label class="field">
+        <span>Amount</span>
+        <div class="amount-field">
+          <span class="cur">₹</span>
+          <input v-model="amount" inputmode="decimal" placeholder="0" enterkeyhint="done" @keyup.enter="save" />
+        </div>
+      </label>
+
+      <div class="grid2">
+        <label class="field">
+          <span>Remarks</span>
+          <input v-model="note" class="input" placeholder="e.g. gift" />
+        </label>
+        <label class="field">
+          <span>Date</span>
+          <input v-model="date" class="input" type="date" />
+        </label>
+      </div>
+
+      <button class="btn primary block lg" :disabled="!Number(amount)" @click="save">
+        <Icon name="check" :size="20" /> Add income
+      </button>
     </div>
 
     <!-- fixed monthly streams -->
-    <div class="section-title">Fixed monthly streams</div>
+    <div class="section-title">
+      Fixed monthly streams
+      <button class="link" @click="showStream = !showStream">{{ showStream ? 'Cancel' : '+ Add' }}</button>
+    </div>
 
     <div class="panel">
-      <div v-if="!streams.length" class="muted tiny">
+      <div v-if="!streams.length && !showStream" class="muted tiny">
         No fixed streams yet. Add your salary once and post it every month with one tap.
       </div>
 
-      <div v-else class="list">
-        <div v-for="r in streams" :key="r.id" class="item">
+      <div v-if="streams.length" class="list">
+        <div v-for="r in streams" :key="r.id" class="item t-income">
+          <span class="avatar"><Icon name="repeat" :size="18" /></span>
           <div class="body">
             <div class="title">{{ r.label }}</div>
             <div class="meta">
@@ -147,16 +197,13 @@ const remove = async (id: string) => {
             </div>
           </div>
           <div class="amt">{{ money(r.amount) }}</div>
-          <button class="btn sm" @click="deleteRecurring(r.id)">✕</button>
+          <DeleteButton label="Delete stream" @confirm="deleteRecurring(r.id)" />
         </div>
       </div>
 
-      <div class="row" style="margin-top: 12px">
-        <button class="btn sm" @click="showStream = !showStream">
-          {{ showStream ? 'Cancel' : '＋ Add stream' }}
-        </button>
-        <button v-if="streams.length" class="btn sm primary" @click="post">Post to {{ monthLabel(ym) }}</button>
-      </div>
+      <button v-if="streams.length" class="btn primary block" style="margin-top: 10px" @click="post">
+        Post to {{ monthLabel(ym) }}
+      </button>
 
       <div v-if="showStream" style="margin-top: 14px">
         <label class="field">
@@ -186,61 +233,22 @@ const remove = async (id: string) => {
       </div>
     </div>
 
-    <!-- one-off income -->
-    <div class="section-title">Extra income</div>
-
-    <div class="panel">
-      <div class="chips" style="margin-bottom: 14px">
-        <button
-          v-for="c in incomeCategories"
-          :key="c.id"
-          class="chip"
-          :class="{ on: c.id === categoryId }"
-          @click="categoryId = c.id"
-        >
-          {{ c.name }}
-        </button>
-      </div>
-
-      <div class="row" style="margin-bottom: 12px">
-        <input v-model="newCategory" class="input" placeholder="New category" />
-        <button class="btn sm" :disabled="!newCategory.trim()" @click="addCat">Add</button>
-      </div>
-
-      <label class="field">
-        <span>Remarks</span>
-        <input v-model="note" class="input" placeholder="e.g. gift from uncle" />
-      </label>
-
-      <div class="grid2">
-        <label class="field">
-          <span>Amount</span>
-          <input v-model="amount" class="input" inputmode="decimal" placeholder="0" @keyup.enter="save" />
-        </label>
-        <label class="field">
-          <span>Date</span>
-          <input v-model="date" class="input" type="date" />
-        </label>
-      </div>
-
-      <button class="btn primary block" :disabled="!Number(amount)" @click="save">Add income</button>
-    </div>
-
     <div class="section-title">This month</div>
 
     <div v-if="!rows.length" class="empty tiny">No income recorded yet.</div>
 
     <div v-else class="panel list">
-      <div v-for="t in rows" :key="t.id" class="item">
+      <div v-for="t in rows" :key="t.id" class="item t-income">
+        <span class="avatar">{{ (categoryById(t.category_id)?.name ?? '?').charAt(0) }}</span>
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name }}</div>
           <div class="meta">{{ categoryById(t.category_id)?.name }} · {{ dayLabel(t.occurred_on) }}</div>
         </div>
-        <div class="amt" style="color: var(--income)">{{ money(t.amount) }}</div>
-        <button class="btn sm" @click="remove(t.id)">✕</button>
+        <div class="amt c-income">+{{ money(t.amount) }}</div>
+        <DeleteButton @confirm="remove(t.id)" />
       </div>
     </div>
 
-    <div v-if="toast" class="toast">{{ toast }}</div>
+    <div v-if="toast" class="toast"><Icon name="check" :size="18" /> {{ toast }}</div>
   </div>
 </template>

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import DeleteButton from '../components/DeleteButton.vue';
+import Icon from '../components/Icon.vue';
+import TopBar from '../components/TopBar.vue';
 import { currentMonth, dayLabel, money, monthLabel, todayISO } from '../lib/format';
 import {
   addCategory,
@@ -111,35 +114,37 @@ const post = async () => {
 
 <template>
   <div class="screen">
-    <div class="topbar">
-      <button class="back" @click="$router.push('/')">‹</button>
-      <h1>Investment</h1>
-      <div class="spacer"></div>
-      <span class="muted tiny">{{ monthLabel(ym) }}</span>
-    </div>
+    <TopBar title="Investment" :subtitle="monthLabel(ym)" back="/" />
 
-    <div class="panel">
+    <div class="stat-hero t-invest">
       <div class="grid2">
-        <div class="stat">
+        <div>
           <div class="k">Invested this month</div>
-          <div class="v" style="color: var(--invest)">{{ money(total) }}</div>
+          <div class="v">{{ money(total) }}</div>
         </div>
-        <div class="stat">
+        <div>
           <div class="k">Planned monthly</div>
-          <div class="v">{{ money(sipTotal) }}</div>
+          <div class="v" style="color: var(--text)">{{ money(sipTotal) }}</div>
         </div>
+      </div>
+      <div v-if="sipTotal" class="meter t-invest" style="margin-top: 10px">
+        <i :style="{ width: `${Math.min(100, (total / sipTotal) * 100)}%` }"></i>
       </div>
     </div>
 
-    <div class="section-title">Monthly SIPs</div>
+    <div class="section-title">
+      Monthly SIPs
+      <button class="link" @click="showSip = !showSip">{{ showSip ? 'Cancel' : '+ Add SIP' }}</button>
+    </div>
 
     <div class="panel">
-      <div v-if="!sips.length" class="muted tiny">
+      <div v-if="!sips.length && !showSip" class="muted tiny">
         Add each fund once, then post them all every month with one tap.
       </div>
 
-      <div v-else class="list">
-        <div v-for="r in sips" :key="r.id" class="item">
+      <div v-if="sips.length" class="list">
+        <div v-for="r in sips" :key="r.id" class="item t-invest">
+          <span class="avatar"><Icon name="repeat" :size="18" /></span>
           <div class="body">
             <div class="title">{{ r.label }}</div>
             <div class="meta">
@@ -147,14 +152,13 @@ const post = async () => {
             </div>
           </div>
           <div class="amt">{{ money(r.amount) }}</div>
-          <button class="btn sm" @click="deleteRecurring(r.id)">✕</button>
+          <DeleteButton label="Delete SIP" @confirm="deleteRecurring(r.id)" />
         </div>
       </div>
 
-      <div class="row" style="margin-top: 12px">
-        <button class="btn sm" @click="showSip = !showSip">{{ showSip ? 'Cancel' : '＋ Add SIP' }}</button>
-        <button v-if="sips.length" class="btn sm primary" @click="post">Post to {{ monthLabel(ym) }}</button>
-      </div>
+      <button v-if="sips.length" class="btn primary block" style="margin-top: 10px" @click="post">
+        Post to {{ monthLabel(ym) }}
+      </button>
 
       <div v-if="showSip" style="margin-top: 14px">
         <label class="field">
@@ -187,7 +191,7 @@ const post = async () => {
     <div class="section-title">One-off investment</div>
 
     <div class="panel">
-      <div class="chips" style="margin-bottom: 14px">
+      <div class="chips scroll" style="margin-bottom: 12px">
         <button
           v-for="c in cats"
           :key="c.id"
@@ -205,14 +209,17 @@ const post = async () => {
       </div>
 
       <label class="field">
-        <span>Remarks</span>
-        <input v-model="note" class="input" placeholder="optional" />
+        <span>Amount</span>
+        <div class="amount-field">
+          <span class="cur">₹</span>
+          <input v-model="amount" inputmode="decimal" placeholder="0" enterkeyhint="done" @keyup.enter="save" />
+        </div>
       </label>
 
       <div class="grid2">
         <label class="field">
-          <span>Amount</span>
-          <input v-model="amount" class="input" inputmode="decimal" placeholder="0" @keyup.enter="save" />
+          <span>Remarks</span>
+          <input v-model="note" class="input" placeholder="optional" />
         </label>
         <label class="field">
           <span>Date</span>
@@ -220,7 +227,9 @@ const post = async () => {
         </label>
       </div>
 
-      <button class="btn primary block" :disabled="!Number(amount)" @click="save">Add investment</button>
+      <button class="btn primary block lg" :disabled="!Number(amount)" @click="save">
+        <Icon name="check" :size="20" /> Add investment
+      </button>
     </div>
 
     <div class="section-title">This month</div>
@@ -228,16 +237,17 @@ const post = async () => {
     <div v-if="!rows.length" class="empty tiny">Nothing invested yet this month.</div>
 
     <div v-else class="panel list">
-      <div v-for="t in rows" :key="t.id" class="item">
+      <div v-for="t in rows" :key="t.id" class="item t-invest">
+        <span class="avatar">{{ (categoryById(t.category_id)?.name ?? '?').charAt(0) }}</span>
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name }}</div>
           <div class="meta">{{ categoryById(t.category_id)?.name }} · {{ dayLabel(t.occurred_on) }}</div>
         </div>
-        <div class="amt" style="color: var(--invest)">{{ money(t.amount) }}</div>
-        <button class="btn sm" @click="deleteTx(t.id)">✕</button>
+        <div class="amt c-invest">{{ money(t.amount) }}</div>
+        <DeleteButton @confirm="deleteTx(t.id)" />
       </div>
     </div>
 
-    <div v-if="toast" class="toast">{{ toast }}</div>
+    <div v-if="toast" class="toast"><Icon name="check" :size="18" /> {{ toast }}</div>
   </div>
 </template>

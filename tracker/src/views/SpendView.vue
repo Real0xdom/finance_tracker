@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
+import DeleteButton from '../components/DeleteButton.vue';
+import Icon from '../components/Icon.vue';
+import TopBar from '../components/TopBar.vue';
 import { dayLabel, money, todayISO } from '../lib/format';
 import {
   addCategory,
@@ -55,9 +58,21 @@ const matchedItems = computed<Suggestion[]>(() => {
 
 const matchedCategories = computed<Category[]>(() => {
   const q = norm(query.value);
-  if (!q) return expenseCategories.value.slice(0, 10);
+  if (!q) return showAllCategories.value ? expenseCategories.value : expenseCategories.value.slice(0, 10);
   return expenseCategories.value.filter((c) => norm(c.name).includes(q));
 });
+
+const showAllCategories = ref(false);
+const hiddenCategoryCount = computed(() =>
+  query.value.trim() || showAllCategories.value ? 0 : Math.max(0, expenseCategories.value.length - 10)
+);
+
+const isToday = computed(() => date.value === todayISO());
+
+const goToday = async () => {
+  date.value = todayISO();
+  await loadMonth(date.value.slice(0, 7));
+};
 
 /** Offer to create a category only when the query looks deliberate and is unused. */
 const canCreate = computed(() => {
@@ -151,22 +166,20 @@ const remove = async (id: string) => {
 
 <template>
   <div class="screen">
-    <div class="topbar">
-      <button class="back" @click="$router.push('/')">‹</button>
-      <h1>Add spend</h1>
-      <div class="spacer"></div>
-      <span class="muted tiny">{{ money(dayTotal) }} today</span>
-    </div>
+    <TopBar title="Add spend" :subtitle="`${money(dayTotal)} spent ${isToday ? 'today' : 'on ' + dayLabel(date)}`" back="/" />
 
-    <input
-      ref="searchEl"
-      v-model="query"
-      class="search"
-      placeholder="Search item or category…"
-      autocapitalize="none"
-      autocomplete="off"
-      enterkeyhint="search"
-    />
+    <div class="search-wrap">
+      <Icon name="search" :size="20" />
+      <input
+        ref="searchEl"
+        v-model="query"
+        class="search"
+        placeholder="Search item or category…"
+        autocapitalize="none"
+        autocomplete="off"
+        enterkeyhint="search"
+      />
+    </div>
 
     <!-- previously entered items: the fastest path for anything repeated -->
     <template v-if="matchedItems.length">
@@ -188,80 +201,109 @@ const remove = async (id: string) => {
         :class="{ on: c.id === categoryId }"
         @click="pickCategory(c)"
       >
+        <Icon v-if="c.id === categoryId" name="check" :size="16" />
         {{ c.name }}
       </button>
 
-      <button v-if="canCreate" class="chip" @click="createCategory">＋ Create “{{ query.trim() }}”</button>
+      <button v-if="hiddenCategoryCount" class="chip dashed" @click="showAllCategories = true">
+        +{{ hiddenCategoryCount }} more
+      </button>
+
+      <button v-if="canCreate" class="chip dashed" @click="createCategory">
+        <Icon name="plus" :size="16" /> Create “{{ query.trim() }}”
+      </button>
     </div>
 
     <!-- entry form; enabled as soon as a category is chosen -->
     <div class="panel" style="margin-top: 16px">
       <div class="row" style="margin-bottom: 12px">
-        <strong v-if="chosen">{{ chosen.name }}</strong>
-        <span v-else class="muted">Pick a category above</span>
-        <div class="spacer" style="flex: 1"></div>
+        <span class="avatar t-expense">{{ chosen ? chosen.name.charAt(0) : '?' }}</span>
+        <div style="flex: 1; min-width: 0">
+          <strong v-if="chosen" style="display: block">{{ chosen.name }}</strong>
+          <span v-else class="muted">Pick a category above</span>
+        </div>
         <button v-if="chosen" class="btn sm" @click="categoryId = null">Change</button>
       </div>
 
-      <label class="field">
-        <span>Remarks</span>
-        <input
-          v-model="note"
-          class="input"
-          placeholder="e.g. eggs"
-          autocapitalize="sentences"
-          autocomplete="off"
-          @keyup.enter="focusAmount"
-        />
-      </label>
+      <!-- the date the entry is saved on -->
+      <div class="date-nav" style="margin-bottom: 12px">
+        <button type="button" aria-label="Previous day" @click="changeDay(-1)">
+          <Icon name="chevron-left" :size="20" />
+        </button>
+        <span class="label">
+          <Icon name="calendar" :size="15" style="display: inline-block; vertical-align: -2px; margin-right: 4px" />
+          {{ isToday ? 'Today' : dayLabel(date) }}
+        </span>
+        <button v-if="!isToday" type="button" class="today" style="width: auto; padding: 0 10px; font-size: 13px; font-weight: 650" @click="goToday">
+          Today
+        </button>
+        <button type="button" aria-label="Next day" :disabled="date >= todayISO()" @click="changeDay(1)">
+          <Icon name="chevron-right" :size="20" />
+        </button>
+      </div>
 
-      <div class="grid2">
-        <label class="field">
-          <span>Qty</span>
-          <input v-model="qty" class="input" inputmode="decimal" />
-        </label>
-        <label class="field">
-          <span>Amount (total)</span>
+      <label class="field">
+        <span>Amount (total)</span>
+        <div class="amount-field">
+          <span class="cur">₹</span>
           <input
             ref="amountEl"
             v-model="amount"
-            class="input"
             inputmode="decimal"
             placeholder="0"
             enterkeyhint="done"
             @keyup.enter="save"
           />
+        </div>
+      </label>
+
+      <div class="grid2" style="grid-template-columns: 2fr 1fr">
+        <label class="field">
+          <span>Remarks</span>
+          <input
+            v-model="note"
+            class="input"
+            placeholder="e.g. eggs"
+            autocapitalize="sentences"
+            autocomplete="off"
+            @keyup.enter="focusAmount"
+          />
+        </label>
+        <label class="field">
+          <span>Qty</span>
+          <input v-model="qty" class="input" inputmode="decimal" />
         </label>
       </div>
 
-      <button class="btn primary block" :disabled="!categoryId || !Number(amount) || saving" @click="save">
-        {{ saving ? 'Saving…' : 'Add expense' }}
+      <button class="btn primary block lg" :disabled="!categoryId || !Number(amount) || saving" @click="save">
+        <Icon v-if="!saving" name="check" :size="20" />
+        {{ saving ? 'Saving…' : chosen && Number(amount) ? `Add ${money(Number(amount))}` : 'Add expense' }}
       </button>
     </div>
 
-    <!-- per-day view: step back a day at a time without leaving the screen -->
-    <div class="day-head" style="align-items: center">
-      <button class="btn sm" @click="changeDay(-1)">‹ Prev</button>
-      <span>{{ dayLabel(date) }}</span>
-      <button class="btn sm" :disabled="date >= todayISO()" @click="changeDay(1)">Next ›</button>
+    <!-- per-day view of what was saved -->
+    <div class="section-title">
+      {{ isToday ? 'Today' : dayLabel(date) }}
+      <span style="text-transform: none; letter-spacing: 0">{{ money(dayTotal) }}</span>
     </div>
 
     <div v-if="!dayRows.length" class="empty tiny">No spending recorded on this day.</div>
 
     <div v-else class="panel list">
-      <div v-for="t in dayRows" :key="t.id" class="item">
+      <div v-for="t in dayRows" :key="t.id" class="item t-expense">
+        <span class="avatar">{{ (categoryById(t.category_id)?.name ?? '?').charAt(0) }}</span>
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name }}</div>
           <div class="meta">
             {{ categoryById(t.category_id)?.name }}<template v-if="t.qty !== 1"> · ×{{ t.qty }}</template>
           </div>
         </div>
-        <div class="amt" style="color: var(--expense)">{{ money(t.amount) }}</div>
-        <button class="btn sm" @click="remove(t.id)">✕</button>
+        <div class="amt c-expense">{{ money(t.amount) }}</div>
+        <DeleteButton @confirm="remove(t.id)" />
       </div>
     </div>
 
-    <div v-if="toast" class="toast">{{ toast }}</div>
-    <div v-if="store.loadingMonth" class="muted tiny right">syncing…</div>
+    <div v-if="toast" class="toast"><Icon name="check" :size="18" /> {{ toast }}</div>
+    <div v-if="store.loadingMonth" class="syncing pill">syncing…</div>
   </div>
 </template>

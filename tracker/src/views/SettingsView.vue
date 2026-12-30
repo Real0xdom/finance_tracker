@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import DeleteButton from '../components/DeleteButton.vue';
+import TopBar from '../components/TopBar.vue';
 import { currentMonth, money, monthLabel } from '../lib/format';
 import { verifyKey } from '../lib/gemini';
 import { setThemePref, themePref } from '../lib/theme';
@@ -121,9 +123,7 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
 
 <template>
   <div class="screen">
-    <div class="topbar">
-      <h1>Settings</h1>
-    </div>
+    <TopBar title="Settings" :subtitle="store.email" />
 
     <!-- appearance -->
     <div class="section-title">Appearance</div>
@@ -203,7 +203,7 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
             </div>
           </div>
           <div class="amt">{{ money(r.amount) }}</div>
-          <button class="btn sm" @click="deleteRecurring(r.id)">✕</button>
+          <DeleteButton label="Delete recurring item" @confirm="deleteRecurring(r.id)" />
         </div>
       </div>
 
@@ -260,7 +260,7 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
 
     <div class="panel">
       <div class="row" style="margin-bottom: 12px">
-        <select v-model="catKind" class="input" style="max-width: 140px">
+        <select v-model="catKind" class="input" style="max-width: 130px; text-transform: capitalize">
           <option v-for="k in kinds" :key="k" :value="k">{{ k }}</option>
         </select>
         <input v-model="catName" class="input" placeholder="New category" />

@@ -23,9 +23,10 @@ const submit = async () => {
 
 <template>
   <div class="screen">
-    <div style="height: 12vh"></div>
+    <div style="height: 10vh"></div>
 
-    <h1 style="margin: 0 0 4px; font-size: 28px">Money</h1>
+    <div class="logo" style="margin-bottom: 18px">₹</div>
+    <h1 style="margin: 0 0 4px; font-size: 28px; letter-spacing: -0.02em">Welcome to Money</h1>
     <p class="muted" style="margin: 0 0 28px">Sign in with your existing account.</p>
 
     <form @submit.prevent="submit">
@@ -47,11 +48,11 @@ const submit = async () => {
         <input v-model="password" class="input" type="password" autocomplete="current-password" required />
       </label>
 
-      <button class="btn primary block" type="submit" :disabled="busy">
+      <button class="btn primary block lg" type="submit" :disabled="busy">
         {{ busy ? 'Signing in…' : 'Sign in' }}
       </button>
     </form>
 
-    <p v-if="error" class="muted tiny" style="margin-top: 14px; color: var(--expense)">{{ error }}</p>
+    <p v-if="error" class="panel tiny" style="margin-top: 14px; color: var(--expense); background: var(--danger-surface); border: 0">{{ error }}</p>
   </div>
 </template>
