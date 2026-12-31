@@ -4,6 +4,7 @@ import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
 import PaymentPicker from '../components/PaymentPicker.vue';
 import TopBar from '../components/TopBar.vue';
+import TxEditSheet from '../components/TxEditSheet.vue';
 import { dayLabel, money, todayISO } from '../lib/format';
 import {
   accountById,
@@ -14,10 +15,13 @@ import {
   defaultExpenseAccount,
   deleteTx,
   loadMonth,
+  preferredAccountId,
+  rememberAccount,
   store,
   suggestions,
   txOf
 } from '../lib/store';
+import type { Tx } from '../lib/types';
 import type { Category, Suggestion } from '../lib/types';
 
 /**
@@ -28,7 +32,8 @@ import type { Category, Suggestion } from '../lib/types';
 const query = ref('');
 const date = ref(todayISO());
 const categoryId = ref<string | null>(null);
-const accountId = ref<string | null>(defaultExpenseAccount.value?.id ?? null);
+const accountId = ref<string | null>(preferredAccountId('expense'));
+const editing = ref<Tx | null>(null);
 const note = ref('');
 const qty = ref('1');
 const amount = ref('');
@@ -143,6 +148,7 @@ const save = async () => {
   saving.value = false;
   if (!tx) return;
 
+  rememberAccount('expense', accountId.value);
   flash(`Added ${money(value)}`);
 
   // keep the category so the next item in the same shop is one field away
@@ -255,7 +261,7 @@ const remove = async (id: string) => {
         </button>
       </div>
 
-      <PaymentPicker v-model="accountId" label="Paid with" />
+      <PaymentPicker v-model="accountId" label="Paid with" allow-none none-label="Not tracked" spending :date="date" />
 
       <label class="field">
         <span>Amount (total)</span>
@@ -316,9 +322,14 @@ const remove = async (id: string) => {
           </div>
         </div>
         <div class="amt c-expense">{{ money(t.amount) }}</div>
+        <button type="button" class="icon-btn" aria-label="Edit entry" @click="editing = t">
+          <Icon name="edit" :size="16" />
+        </button>
         <DeleteButton @confirm="remove(t.id)" />
       </div>
     </div>
+
+    <TxEditSheet :tx="editing" @close="editing = null" />
 
     <div v-if="toast" class="toast"><Icon name="check" :size="18" /> {{ toast }}</div>
     <div v-if="store.loadingMonth" class="syncing pill">syncing…</div>

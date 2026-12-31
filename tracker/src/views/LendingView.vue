@@ -11,7 +11,9 @@ import {
   defaultExpenseAccount,
   loadLendings,
   loadMonth,
-  outstandingLendings
+  outstandingLendings,
+  preferredAccountId,
+  rememberAccount
 } from '../lib/store';
 
 /**
@@ -23,7 +25,8 @@ const person = ref('');
 const amount = ref('');
 const date = ref(todayISO());
 const note = ref('');
-const accountId = ref<string | null>(defaultExpenseAccount.value?.id ?? null);
+const accountId = ref<string | null>(preferredAccountId('lending'));
+const repayAccountId = ref<string | null>(preferredAccountId('income'));
 const toast = ref('');
 const repayFor = ref<string | null>(null);
 const repayAmount = ref('');
@@ -78,6 +81,7 @@ const lend = async () => {
 
   if (!tx) return;
 
+  rememberAccount('lending', accountId.value);
   flash(`Lent ${money(value)} to ${person.value.trim()}`);
   person.value = '';
   amount.value = '';
@@ -96,6 +100,7 @@ const repay = async (lendId: string, who: string | null, categoryId: string | nu
   const tx = await addTx({
     kind: 'repayment',
     categoryId,
+    accountId: repayAccountId.value,
     note: `Repaid by ${who ?? 'friend'}`,
     qty: 1,
     amount: value,
@@ -106,6 +111,7 @@ const repay = async (lendId: string, who: string | null, categoryId: string | nu
 
   if (!tx) return;
 
+  rememberAccount('income', repayAccountId.value);
   repayFor.value = null;
   repayAmount.value = '';
   flash(`Recovered ${money(value)}`);
@@ -130,7 +136,7 @@ const repay = async (lendId: string, who: string | null, categoryId: string | nu
         <input v-model="person" class="input" placeholder="Mangesh" autocapitalize="words" />
       </label>
 
-      <PaymentPicker v-model="accountId" label="Paid from" />
+      <PaymentPicker v-model="accountId" label="Paid from" spending />
 
       <label class="field">
         <span>Amount</span>
@@ -181,6 +187,10 @@ const repay = async (lendId: string, who: string | null, categoryId: string | nu
           <button v-if="repayFor !== l.tx.id" class="btn sm" @click="openRepay(l.tx.id, l.tx.amount - l.repaid)">
             Got back
           </button>
+        </div>
+
+        <div v-if="repayFor === l.tx.id" style="padding: 4px 2px 0">
+          <PaymentPicker v-model="repayAccountId" label="Received into" allow-none none-label="Not tracked" />
         </div>
 
         <div v-if="repayFor === l.tx.id" class="row" style="padding: 4px 2px 12px">

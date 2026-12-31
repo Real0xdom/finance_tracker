@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
 import TopBar from '../components/TopBar.vue';
@@ -14,6 +14,7 @@ import {
   contributeGoal,
   deleteBill,
   deleteGoal,
+  effectiveGoal,
   loadAccounts,
   loadBalanceTxs,
   loadBills,
@@ -23,7 +24,8 @@ import {
   saveBill,
   saveGoal,
   saveSettings,
-  store
+  store,
+  txOf
 } from '../lib/store';
 import {
   ACCOUNT_PURPOSE_LABELS,
@@ -106,7 +108,7 @@ const openAccForm = (acc?: Account) => {
       name: acc.name,
       type: acc.type,
       purpose: acc.purpose,
-      opening_balance: String(acc.opening_balance),
+      opening_balance: String(Math.round((accountBalances.value[acc.id] ?? acc.opening_balance) * 100) / 100),
       credit_limit: acc.credit_limit ? String(acc.credit_limit) : '',
       due_day: acc.due_day ? String(acc.due_day) : '',
       is_default_expense: acc.is_default_expense,
@@ -130,12 +132,20 @@ const openAccForm = (acc?: Account) => {
 
 const submitAccount = async () => {
   if (!accForm.name.trim()) return;
+
+  // The field holds what the account holds RIGHT NOW. Store it as an opening balance that already
+  // excludes everything tracked since the account was set up, so the live balance lands exactly
+  // on the number typed instead of double counting those entries.
+  const old = accForm.id ? accountById(accForm.id) : undefined;
+  const trackedSince = old ? (accountBalances.value[old.id] ?? old.opening_balance) - old.opening_balance : 0;
+  const opening = Math.round(((Number(accForm.opening_balance) || 0) - trackedSince) * 100) / 100;
+
   await saveAccount({
     id: accForm.id || undefined,
     name: accForm.name.trim(),
     type: accForm.type,
     purpose: accForm.purpose,
-    opening_balance: Number(accForm.opening_balance) || 0,
+    opening_balance: opening,
     credit_limit: accForm.type === 'credit_card' && accForm.credit_limit ? Number(accForm.credit_limit) : null,
     due_day: accForm.type === 'credit_card' && accForm.due_day ? Math.min(31, Math.max(1, Number(accForm.due_day))) : null,
     is_default_expense: accForm.is_default_expense,
@@ -152,14 +162,25 @@ const xfer = reactive({
   toId: '',
   amount: '',
   note: '',
+  goalId: '',
   date: todayISO()
 });
+
+// Moving money into an account that a goal is kept in counts toward that goal automatically.
+watch(
+  () => xfer.toId,
+  (id) => {
+    const goal = store.goals.find((g) => g.account_id === id);
+    xfer.goalId = goal?.id ?? '';
+  }
+);
 
 const openTransfer = () => {
   xfer.fromId = activeAccounts.value[0]?.id ?? '';
   xfer.toId = activeAccounts.value[1]?.id ?? '';
   xfer.amount = '';
   xfer.note = '';
+  xfer.goalId = store.goals.find((g) => g.account_id === xfer.toId)?.id ?? '';
   xfer.date = todayISO();
   showTransfer.value = !showTransfer.value;
 };
@@ -174,6 +195,7 @@ const submitTransfer = async () => {
     categoryId: null,
     accountId: xfer.fromId,
     toAccountId: xfer.toId,
+    goalId: xfer.goalId || null,
     amount: amt,
     qty: 1,
     date: xfer.date,
@@ -199,6 +221,50 @@ const sortedBills = computed(() => {
 });
 
 const recurringCost = computed(() => monthlyBillTotal(store.bills));
+
+/** A bill counts as paid for this month once a matching payment was recorded under its name. */
+const isPaid = (b: Bill) =>
+  txOf(ym).some((t) => (t.kind === 'expense' || t.kind === 'transfer') && t.note === b.name);
+
+/**
+ * Paying a bill records the money movement, so balances stay true:
+ *   credit-card bill -> a TRANSFER from your spending account onto the card (the purchases were already
+ *                       counted as spending when you swiped, so paying the bill is not spending again)
+ *   anything else    -> an expense on the account it is charged to
+ */
+const markPaid = async (b: Bill) => {
+  const onCard = accountById(b.account_id)?.type === 'credit_card';
+
+  if (b.kind === 'credit_card' && onCard) {
+    const from = activeAccounts.value.find((a) => a.id !== b.account_id && a.type !== 'credit_card' && a.is_default_expense) ??
+      activeAccounts.value.find((a) => a.id !== b.account_id && a.type !== 'credit_card');
+    if (!from) return flash('Add a bank account to pay the card from');
+
+    await addTx({
+      kind: 'transfer',
+      categoryId: null,
+      accountId: from.id,
+      toAccountId: b.account_id,
+      amount: b.amount,
+      qty: 1,
+      date: todayISO(),
+      note: b.name
+    });
+    flash(`${b.name} paid from ${from.name}`);
+    return;
+  }
+
+  await addTx({
+    kind: 'expense',
+    categoryId: null,
+    accountId: b.account_id ?? undefined,
+    amount: b.amount,
+    qty: 1,
+    date: todayISO(),
+    note: b.name
+  });
+  flash(`${b.name} marked paid`);
+};
 
 const showBillForm = ref(false);
 const billForm = reactive({
@@ -278,7 +344,11 @@ const goalForm = reactive({
   note: ''
 });
 
-const openGoalForm = (g?: Goal) => {
+const effectiveGoals = computed(() => store.goals.map(effectiveGoal));
+
+const openGoalForm = (goal?: Goal) => {
+  // edit the stored (manual) amount, not the total that includes linked entries
+  const g = goal ? (store.goals.find((x) => x.id === goal.id) ?? goal) : undefined;
   if (g) {
     Object.assign(goalForm, {
       id: g.id,
@@ -401,6 +471,13 @@ const addToGoal = async (id: string) => {
         <span>Note</span>
         <input v-model="xfer.note" class="input" placeholder="e.g. Emergency fund transfer or CC bill" />
       </label>
+      <label v-if="store.schemaV3Ready && store.goals.length" class="field">
+        <span>Counts toward goal</span>
+        <select v-model="xfer.goalId" class="input">
+          <option value="">— None —</option>
+          <option v-for="g in store.goals" :key="g.id" :value="g.id">{{ g.name }}</option>
+        </select>
+      </label>
       <button
         class="btn primary block"
         :disabled="!Number(xfer.amount) || !xfer.fromId || !xfer.toId || xfer.fromId === xfer.toId"
@@ -474,7 +551,7 @@ const addToGoal = async (id: string) => {
         </label>
       </div>
       <label class="field">
-        <span>{{ accForm.type === 'credit_card' ? 'Current amount owed' : 'Opening / current balance' }}</span>
+        <span>{{ accForm.type === 'credit_card' ? 'Amount owed right now' : 'Balance right now' }}</span>
         <input v-model="accForm.opening_balance" class="input" inputmode="decimal" placeholder="0" />
       </label>
       <div v-if="accForm.type === 'credit_card'" class="grid2">
@@ -609,6 +686,16 @@ const addToGoal = async (id: string) => {
           </div>
         </div>
         <div class="amt">{{ money(item.bill.amount) }}</div>
+        <button
+          v-if="!isPaid(item.bill)"
+          type="button"
+          class="btn sm"
+          aria-label="Mark paid"
+          @click="markPaid(item.bill)"
+        >
+          Paid
+        </button>
+        <span v-else class="badge income" style="margin: 0">paid</span>
         <button class="icon-btn" aria-label="Edit bill" @click="openBillForm(item.bill)">
           <Icon name="edit" :size="16" />
         </button>
@@ -668,12 +755,12 @@ const addToGoal = async (id: string) => {
       </button>
     </div>
 
-    <div v-if="!store.goals.length" class="panel empty tiny">
+    <div v-if="!effectiveGoals.length" class="panel empty tiny">
       No goals yet. Add targets for your emergency fund, a trip, or something you want to buy.
     </div>
 
     <div v-else class="panel list">
-      <div v-for="g in store.goals" :key="g.id" class="goal-row">
+      <div v-for="g in effectiveGoals" :key="g.id" class="goal-row">
         <div class="row" style="justify-content: space-between">
           <strong>{{ g.name }}</strong>
           <span class="amt">{{ money(g.saved) }} <span class="muted tiny">/ {{ money(g.target) }}</span></span>

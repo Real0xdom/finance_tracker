@@ -1,4 +1,4 @@
-export type Kind = 'expense' | 'income' | 'investment' | 'lending' | 'repayment' | 'transfer';
+export type Kind = 'expense' | 'income' | 'investment' | 'lending' | 'repayment' | 'transfer' | 'withdrawal';
 export type CategoryKind = 'expense' | 'income' | 'investment' | 'lending';
 
 export type AccountType = 'cash' | 'bank' | 'credit_card';
@@ -21,7 +21,7 @@ export interface Account {
   name: string;
   type: AccountType;
   purpose: AccountPurpose;
-  /** Balance before tracked transactions (for credit cards: current amount owed). */
+  /** Balance as of the day the account was set up (for credit cards: the amount owed then). */
   opening_balance: number;
   credit_limit: number | null;
   due_day: number | null;
@@ -29,6 +29,8 @@ export interface Account {
   is_default_income: boolean;
   archived: boolean;
   sort: number;
+  /** The balance only reflects entries dated on/after this day, so old history never distorts it. */
+  created_at?: string;
 }
 
 export interface Bill {
@@ -49,6 +51,7 @@ export interface Goal {
   name: string;
   category: GoalCategory;
   target: number;
+  /** manually entered starting amount; entries linked to the goal are added on top */
   saved: number;
   account_id: string | null;
   deadline: string | null; // yyyy-mm-dd
@@ -69,6 +72,10 @@ export interface Tx {
   category_id: string | null;
   account_id?: string | null;
   to_account_id?: string | null;
+  /** goal this entry counts toward (investment / transfer / withdrawal) */
+  goal_id?: string | null;
+  /** charges on a withdrawal; the receiving account gets amount - fee */
+  fee?: number;
   note: string;
   qty: number;
   amount: number;
@@ -88,6 +95,7 @@ export interface Recurring {
   day_of_month: number;
   anchor_month: string;
   active: boolean;
+  account_id?: string | null;
 }
 
 export interface Settings {
@@ -95,6 +103,7 @@ export interface Settings {
   gemini_api_key: string | null;
   monthly_budget: number | null;
   monthly_income_target: number | null;
+  monthly_savings_target: number | null;
   mcp_base_url: string | null;
 }
 

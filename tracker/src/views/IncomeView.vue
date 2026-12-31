@@ -4,6 +4,7 @@ import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
 import PaymentPicker from '../components/PaymentPicker.vue';
 import TopBar from '../components/TopBar.vue';
+import TxEditSheet from '../components/TxEditSheet.vue';
 import { currentMonth, dayLabel, money, monthLabel, todayISO } from '../lib/format';
 import {
   accountById,
@@ -18,10 +19,13 @@ import {
   knownMonths,
   loadKnownMonths,
   loadMonth,
+  preferredAccountId,
+  rememberAccount,
   saveRecurring,
   store,
   txOf
 } from '../lib/store';
+import type { Tx } from '../lib/types';
 
 /**
  * Income has two shapes: fixed streams that repeat every month (salary), and
@@ -33,7 +37,9 @@ const toast = ref('');
 
 // one-off income
 const categoryId = ref<string | null>(null);
-const accountId = ref<string | null>(defaultIncomeAccount.value?.id ?? null);
+const accountId = ref<string | null>(preferredAccountId('income'));
+const streamAccountId = ref<string | null>(preferredAccountId('income'));
+const editing = ref<Tx | null>(null);
 const note = ref('');
 const amount = ref('');
 const date = ref(todayISO());
@@ -101,6 +107,7 @@ const save = async () => {
   if (!tx) return;
 
   await pickMonth(date.value.slice(0, 7));
+  rememberAccount('income', accountId.value);
   flash(`Added ${money(value)}`);
   note.value = '';
   amount.value = '';
@@ -114,6 +121,7 @@ const saveStream = async () => {
     label: streamLabel.value.trim(),
     kind: 'income',
     category_id: streamCategory.value,
+    account_id: streamAccountId.value,
     amount: value,
     every_n_months: 1,
     day_of_month: Math.min(28, Math.max(1, Number(streamDay.value) || 1)),
@@ -179,7 +187,7 @@ const showNewCat = ref(false);
         <button class="btn sm primary" :disabled="!newCategory.trim()" @click="addCat">Add</button>
       </div>
 
-      <PaymentPicker v-model="accountId" label="Received into" />
+      <PaymentPicker v-model="accountId" label="Received into" allow-none none-label="Not tracked" :date="date" />
 
       <label class="field">
         <span>Amount</span>
@@ -258,6 +266,8 @@ const showNewCat = ref(false);
           </select>
         </label>
 
+        <PaymentPicker v-if="store.schemaV3Ready" v-model="streamAccountId" label="Received into" allow-none />
+
         <button class="btn primary block" @click="saveStream">Save stream</button>
       </div>
     </div>
@@ -278,9 +288,14 @@ const showNewCat = ref(false);
           </div>
         </div>
         <div class="amt c-income">+{{ money(t.amount) }}</div>
+        <button type="button" class="icon-btn" aria-label="Edit entry" @click="editing = t">
+          <Icon name="edit" :size="16" />
+        </button>
         <DeleteButton @confirm="remove(t.id)" />
       </div>
     </div>
+
+    <TxEditSheet :tx="editing" @close="editing = null" />
 
     <div v-if="toast" class="toast"><Icon name="check" :size="18" /> {{ toast }}</div>
   </div>

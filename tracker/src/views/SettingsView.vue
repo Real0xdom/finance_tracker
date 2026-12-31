@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
+import PaymentPicker from '../components/PaymentPicker.vue';
 import TopBar from '../components/TopBar.vue';
 import { currentMonth, money, monthLabel } from '../lib/format';
 import { verifyKey } from '../lib/gemini';
@@ -18,6 +19,7 @@ import {
   deleteCategory,
   deleteRecurring,
   listApiTokens,
+  preferredAccountId,
   saveRecurring,
   saveSettings,
   signOut,
@@ -36,6 +38,8 @@ const keyNote = ref('');
 // budget & income target
 const budget = ref(store.settings.monthly_budget ? String(store.settings.monthly_budget) : '');
 const incomeTarget = ref(store.settings.monthly_income_target ? String(store.settings.monthly_income_target) : '');
+const savingsTarget = ref(store.settings.monthly_savings_target ? String(store.settings.monthly_savings_target) : '');
+const recAccountId = ref<string | null>(preferredAccountId('expense'));
 
 // MCP / ChatGPT tokens
 const mcpBaseUrl = ref(store.settings.mcp_base_url ?? '');
@@ -146,9 +150,11 @@ const saveKey = async () => {
 const saveBudget = async () => {
   const bVal = Number(budget.value);
   const iVal = Number(incomeTarget.value);
+  const sVal = Number(savingsTarget.value);
   await saveSettings({
     monthly_budget: Number.isFinite(bVal) && bVal > 0 ? bVal : null,
-    monthly_income_target: Number.isFinite(iVal) && iVal > 0 ? iVal : null
+    monthly_income_target: Number.isFinite(iVal) && iVal > 0 ? iVal : null,
+    monthly_savings_target: Number.isFinite(sVal) && sVal > 0 ? sVal : null
   });
   flash('Targets saved');
 };
@@ -172,6 +178,7 @@ const saveRec = async () => {
     label: recLabel.value.trim(),
     kind: recKind.value,
     category_id: recCategory.value,
+    account_id: recAccountId.value,
     amount: value,
     every_n_months: Math.min(12, Math.max(1, Number(recEvery.value) || 1)),
     day_of_month: Math.min(28, Math.max(1, Number(recDay.value) || 1)),
@@ -266,8 +273,15 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
           <input v-model="budget" class="input" inputmode="decimal" placeholder="e.g. 40000" />
         </label>
       </div>
+      <label v-if="store.schemaV3Ready" class="field">
+        <span>Savings / investing target (per month)</span>
+        <input v-model="savingsTarget" class="input" inputmode="decimal" placeholder="e.g. 20000" />
+      </label>
       <button class="btn primary block" @click="saveBudget">Save targets</button>
-      <p class="muted tiny" style="margin: 10px 0 0">Shown on Home, Wallet, and used as context by AI Chat.</p>
+      <p class="muted tiny" style="margin: 10px 0 0">
+        Income target counts income only. The spending budget counts spending only. Investments and transfers into
+        emergency-fund / savings accounts count toward the savings target.
+      </p>
     </div>
 
     <!-- ChatGPT / MCP connection -->
@@ -406,6 +420,8 @@ const kinds: CategoryKind[] = ['expense', 'income', 'investment', 'lending'];
           <span>Day of month</span>
           <input v-model="recDay" class="input" inputmode="numeric" />
         </label>
+
+        <PaymentPicker v-if="store.schemaV3Ready" v-model="recAccountId" label="Paid from / received into" allow-none />
 
         <button class="btn primary block" @click="saveRec">Save recurring item</button>
       </div>

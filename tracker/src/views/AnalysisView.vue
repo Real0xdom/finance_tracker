@@ -269,13 +269,13 @@ watch(month, () => (drill.value = null));
           <div class="v" style="color: var(--income)">{{ money(summary.income) }}</div>
         </div>
         <div class="stat">
-          <div class="k">Invested</div>
-          <div class="v" style="color: var(--invest)">{{ money(summary.investment) }}</div>
+          <div class="k">Saved / invested</div>
+          <div class="v" style="color: var(--invest)">{{ money(summary.saved) }}</div>
         </div>
         <div class="stat">
-          <div class="k">Net kept</div>
-          <div class="v" :style="{ color: summary.net >= 0 ? 'var(--income)' : 'var(--expense)' }">
-            {{ money(summary.net) }}
+          <div class="k">Left over</div>
+          <div class="v" :style="{ color: summary.leftover >= 0 ? 'var(--income)' : 'var(--expense)' }">
+            {{ money(summary.leftover) }}
           </div>
         </div>
         <div class="stat">

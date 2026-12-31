@@ -8,6 +8,8 @@ import {
   knownMonths,
   loadMonth,
   outstandingLendings,
+  effectiveGoal,
+  portfolio,
   store,
   txOf
 } from './store';
@@ -31,7 +33,7 @@ const brief = (ym: string) => {
 
   const lines = [
     `Month: ${monthLabel(ym)}. Currency: ${cur}.`,
-    `Income ${Math.round(s.income)}, expenses ${Math.round(s.expense)}, investments ${Math.round(s.investment)}, net kept ${Math.round(s.net)}.`,
+    `Income ${Math.round(s.income)}, expenses ${Math.round(s.expense)}, left after spending ${Math.round(s.net)}. Put aside (investments + emergency/savings transfers) ${Math.round(s.saved)}, of which invested ${Math.round(s.investment)}. Left over after spending and saving ${Math.round(s.leftover)}.`,
     `Lent out ${Math.round(s.lent)} (expected back, not an expense). Recovered ${Math.round(s.recovered)}.`,
     `${s.count} entries over ${s.days} days, averaging ${Math.round(s.perDay)} per day.`,
     '',
@@ -142,6 +144,9 @@ const buildChatSnapshot = async () => {
       income: r2(s.income),
       expense: r2(s.expense),
       investment: r2(s.investment),
+      saved: r2(s.saved),
+      leftover: r2(s.leftover),
+      withdrawn: r2(s.withdrawn),
       lent: r2(s.lent),
       recovered: r2(s.recovered),
       net: r2(s.net),
@@ -192,7 +197,7 @@ const buildChatSnapshot = async () => {
     }))
   };
 
-  const goals = store.goals.map((g) => {
+  const goals = store.goals.map(effectiveGoal).map((g) => {
     const p = goalProgress(g);
     return {
       name: g.name,
@@ -222,11 +227,26 @@ const buildChatSnapshot = async () => {
     currency: store.settings.currency,
     targets: {
       monthlySpendingBudget: store.settings.monthly_budget,
-      monthlyIncomeTarget: store.settings.monthly_income_target
+      monthlyIncomeTarget: store.settings.monthly_income_target,
+      monthlySavingsTarget: store.settings.monthly_savings_target
     },
     accounts,
     bills,
     goals,
+    investmentPortfolio: {
+      note: 'All-time. holding = invested minus withdrawn (cost basis). Withdrawals pay charges; the account receives amount minus charges.',
+      invested: r2(portfolio.value.invested),
+      withdrawn: r2(portfolio.value.withdrawn),
+      chargesPaid: r2(portfolio.value.fees),
+      stillInvested: r2(portfolio.value.holding),
+      funds: portfolio.value.funds.map((f) => ({
+        name: f.name,
+        invested: r2(f.invested),
+        withdrawn: r2(f.withdrawn),
+        charges: r2(f.fees),
+        holding: r2(f.holding)
+      }))
+    },
     openLendings,
     months: monthly,
     recentTransactions

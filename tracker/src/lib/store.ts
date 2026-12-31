@@ -1,7 +1,7 @@
 import { computed, reactive, ref } from 'vue';
 import { currentMonth, setCurrency, todayISO } from './format';
 import { supabase } from './supabase';
-import { computeAccountBalances } from './wallet';
+import { buildPortfolio, computeAccountBalances, goalContributionTotals, isSavingsAccount } from './wallet';
 import type {
   Account,
   ApiToken,
@@ -18,12 +18,14 @@ import type {
 import type { BalanceTx } from './wallet';
 
 const NOTE_SEP = ' ';
+const PAGE = 1000;
 
 const DEFAULT_SETTINGS: Settings = {
   currency: 'INR',
   gemini_api_key: null,
   monthly_budget: null,
   monthly_income_target: null,
+  monthly_savings_target: null,
   mcp_base_url: null
 };
 
@@ -33,7 +35,8 @@ const isMissingTableOrColumn = (err: { code?: string; message?: string } | null)
     err.code === '42703' ||
     err.code === 'PGRST205' ||
     err.code === 'PGRST204' ||
-    /does not exist|schema cache/i.test(err.message ?? ''));
+    err.code === 'PGRST200' ||
+    /does not exist|schema cache|Could not find/i.test(err.message ?? ''));
 
 /**
  * Single global store. Transactions are loaded per month and cached, so flipping
@@ -41,7 +44,10 @@ const isMissingTableOrColumn = (err: { code?: string; message?: string } | null)
  */
 const state = reactive({
   ready: false,
+  /** accounts / bills / goals / tokens exist (schema_v2.sql) */
   schemaV2Ready: true,
+  /** withdrawals, fees, goal links, savings target (schema_v3.sql) */
+  schemaV3Ready: false,
   userId: '',
   email: '',
   categories: [] as Category[],
@@ -52,8 +58,10 @@ const state = reactive({
   settings: { ...DEFAULT_SETTINGS } as Settings,
   /** yyyy-mm -> transactions, cached */
   months: {} as Record<string, Tx[]>,
-  /** lightweight projection of all transactions with account_id for exact live balances */
+  /** every entry that touches an account or a goal, all time -- the source of live balances */
   balanceTxs: [] as (BalanceTx & { id: string })[],
+  /** every investment and withdrawal, all time -- the source of the portfolio */
+  investTxs: [] as Tx[],
   /** yyyy-mm currently being viewed in the analysis tab */
   viewMonth: currentMonth(),
   loadingMonth: false,
@@ -73,6 +81,30 @@ const fail = (e: unknown) => {
 };
 
 export const clearError = () => (state.error = '');
+
+/** PostgREST returns at most 1000 rows per request, so anything "all time" must be paged. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const fetchAll = async (build: (from: number, to: number) => PromiseLike<any>) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rows: any[] = [];
+
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build(from, from + PAGE - 1);
+    if (error) return { rows, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE) break;
+  }
+
+  return { rows, error: null };
+};
+
+const need3 = () => {
+  if (!state.schemaV3Ready) {
+    fail('Run tracker/supabase/schema_v3.sql in Supabase to enable this (withdrawals, charges, goal links).');
+    return false;
+  }
+  return true;
+};
 
 export const categoryById = (id: string | null) => (id ? state.categories.find((c) => c.id === id) : undefined);
 
@@ -97,6 +129,63 @@ export const defaultIncomeAccount = computed(
 
 export const accountBalances = computed(() => computeAccountBalances(state.accounts, state.balanceTxs));
 
+/** Money flowing into investments/emergency funds linked to each goal, on top of its manual amount. */
+export const goalContributions = computed(() => goalContributionTotals(state.balanceTxs));
+
+/** A goal with everything linked to it counted in. */
+export const effectiveGoal = (g: Goal): Goal => ({
+  ...g,
+  saved: Math.max(0, Math.round((g.saved + (goalContributions.value[g.id] ?? 0)) * 100) / 100)
+});
+
+export const portfolio = computed(() => buildPortfolio(state.investTxs, (id) => categoryById(id)?.name ?? 'Uncategorised'));
+
+// -------------------------------------------- remember the last payment method
+// Picking an account once should stick: the next entry of the same kind starts on it, instead of
+// silently falling back to whatever account happens to be flagged "default".
+const LAST_KEY = 'ft-last-account';
+
+const readLast = (): Record<string, string> => {
+  try {
+    return JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}') as Record<string, string>;
+  } catch {
+    return {};
+  }
+};
+
+export const rememberAccount = (group: string, id: string | null) => {
+  if (!id) return;
+  try {
+    localStorage.setItem(LAST_KEY, JSON.stringify({ ...readLast(), [group]: id }));
+  } catch {
+    /* storage unavailable -- the default account is used instead */
+  }
+};
+
+/**
+ * Last used account for a group (expense / income / investment / lending), else the matching default.
+ * Spending (expense / lending) never silently lands on an emergency-fund or savings account: that would
+ * quietly drain money you set aside, so those accounts are only used if picked on purpose.
+ */
+export const preferredAccountId = (group: string): string | null => {
+  const spending = group === 'expense' || group === 'lending';
+  const ok = (a: Account) => !(spending && isSavingsAccount(a));
+
+  const last = readLast()[group];
+  const lastAcc = last ? activeAccounts.value.find((a) => a.id === last) : undefined;
+  if (lastAcc && ok(lastAcc)) return lastAcc.id;
+
+  const def = group === 'income' ? defaultIncomeAccount.value : defaultExpenseAccount.value;
+  if (def && ok(def)) return def.id;
+
+  return (
+    activeAccounts.value.find((a) => ok(a) && a.purpose === 'daily_spending')?.id ??
+    activeAccounts.value.find(ok)?.id ??
+    def?.id ??
+    null
+  );
+};
+
 export const txOf = (ym: string) => state.months[ym] ?? [];
 
 export const currentTx = computed(() => txOf(state.viewMonth));
@@ -106,6 +195,13 @@ const monthEnd = (ym: string) => {
   const [y, m] = ym.split('-').map(Number);
   return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 };
+
+const normalizeTx = (t: Tx): Tx => ({
+  ...t,
+  amount: Number(t.amount),
+  qty: Number(t.qty),
+  fee: t.fee === undefined || t.fee === null ? 0 : Number(t.fee)
+});
 
 const normalizeAccount = (a: Record<string, unknown>): Account => ({
   id: String(a.id),
@@ -118,7 +214,8 @@ const normalizeAccount = (a: Record<string, unknown>): Account => ({
   is_default_expense: Boolean(a.is_default_expense),
   is_default_income: Boolean(a.is_default_income),
   archived: Boolean(a.archived),
-  sort: Number(a.sort ?? 0)
+  sort: Number(a.sort ?? 0),
+  created_at: (a.created_at as string | undefined) ?? undefined
 });
 
 const normalizeBill = (b: Record<string, unknown>): Bill => ({
@@ -220,12 +317,22 @@ export const loadAccounts = async () => {
   }
 };
 
+/** Withdrawals, charges and goal links only exist once schema_v3.sql has been run. */
+export const detectSchemaV3 = async () => {
+  const { error } = await supabase.from('ft_transactions').select('fee, goal_id').limit(1);
+  state.schemaV3Ready = !error;
+};
+
 export const loadBalanceTxs = async () => {
   if (!state.schemaV2Ready) return;
-  const { data, error } = await supabase
-    .from('ft_transactions')
-    .select('id, kind, amount, account_id, to_account_id')
-    .not('account_id', 'is', null);
+
+  const cols = `id, kind, amount, occurred_on, account_id, to_account_id${state.schemaV3Ready ? ', fee, goal_id' : ''}`;
+
+  const { rows, error } = await fetchAll((from, to) => {
+    let q = supabase.from('ft_transactions').select(cols);
+    q = state.schemaV3Ready ? q.or('account_id.not.is.null,goal_id.not.is.null') : q.not('account_id', 'is', null);
+    return q.order('occurred_on').order('id').range(from, to);
+  });
 
   if (error) {
     if (isMissingTableOrColumn(error)) {
@@ -235,13 +342,34 @@ export const loadBalanceTxs = async () => {
     return fail(error);
   }
 
-  state.balanceTxs = (data as Record<string, unknown>[]).map((r) => ({
+  state.balanceTxs = rows.map((r) => ({
     id: String(r.id),
     kind: r.kind as Kind,
     amount: Number(r.amount),
+    fee: Number(r.fee ?? 0),
+    occurred_on: String(r.occurred_on),
     account_id: (r.account_id as string | null) ?? null,
-    to_account_id: (r.to_account_id as string | null) ?? null
+    to_account_id: (r.to_account_id as string | null) ?? null,
+    goal_id: (r.goal_id as string | null) ?? null
   }));
+};
+
+/** Every investment and withdrawal ever made -- the portfolio is all-time, not per month. */
+export const loadInvestments = async () => {
+  const kinds = state.schemaV3Ready ? ['investment', 'withdrawal'] : ['investment'];
+
+  const { rows, error } = await fetchAll((from, to) =>
+    supabase
+      .from('ft_transactions')
+      .select('*')
+      .in('kind', kinds)
+      .order('occurred_on', { ascending: false })
+      .order('created_at', { ascending: false })
+      .range(from, to)
+  );
+
+  if (error) return fail(error);
+  state.investTxs = (rows as Tx[]).map(normalizeTx);
 };
 
 export const loadBills = async () => {
@@ -280,15 +408,15 @@ export const loadSettings = async () => {
   const { data, error } = await supabase.from('ft_settings').select('*').maybeSingle();
   if (error) return fail(error);
 
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
   if (data) {
     state.settings = {
       currency: data.currency ?? 'INR',
       gemini_api_key: data.gemini_api_key ?? null,
-      monthly_budget: data.monthly_budget === null || data.monthly_budget === undefined ? null : Number(data.monthly_budget),
-      monthly_income_target:
-        data.monthly_income_target === null || data.monthly_income_target === undefined
-          ? null
-          : Number(data.monthly_income_target),
+      monthly_budget: num(data.monthly_budget),
+      monthly_income_target: num(data.monthly_income_target),
+      monthly_savings_target: num(data.monthly_savings_target),
       mcp_base_url: data.mcp_base_url ?? null
     };
   }
@@ -300,14 +428,19 @@ export const saveSettings = async (patch: Partial<Settings>) => {
   Object.assign(state.settings, patch);
   setCurrency(state.settings.currency);
 
-  const payload = state.schemaV2Ready
-    ? { user_id: state.userId, ...state.settings }
-    : {
-        user_id: state.userId,
-        currency: state.settings.currency,
-        gemini_api_key: state.settings.gemini_api_key,
-        monthly_budget: state.settings.monthly_budget
-      };
+  const payload: Record<string, unknown> = {
+    user_id: state.userId,
+    currency: state.settings.currency,
+    gemini_api_key: state.settings.gemini_api_key,
+    monthly_budget: state.settings.monthly_budget
+  };
+
+  if (state.schemaV2Ready) {
+    payload.monthly_income_target = state.settings.monthly_income_target;
+    payload.mcp_base_url = state.settings.mcp_base_url;
+  }
+
+  if (state.schemaV3Ready) payload.monthly_savings_target = state.settings.monthly_savings_target;
 
   const { error } = await supabase.from('ft_settings').upsert(payload, { onConflict: 'user_id' });
   if (error) fail(error);
@@ -319,30 +452,32 @@ export const loadMonth = async (ym: string, force = false) => {
 
   state.loadingMonth = true;
 
-  const { data, error } = await supabase
-    .from('ft_transactions')
-    .select('*')
-    .gte('occurred_on', `${ym}-01`)
-    .lte('occurred_on', monthEnd(ym))
-    .order('occurred_on', { ascending: false })
-    .order('created_at', { ascending: false });
+  const { rows, error } = await fetchAll((from, to) =>
+    supabase
+      .from('ft_transactions')
+      .select('*')
+      .gte('occurred_on', `${ym}-01`)
+      .lte('occurred_on', monthEnd(ym))
+      .order('occurred_on', { ascending: false })
+      .order('created_at', { ascending: false })
+      .range(from, to)
+  );
 
   state.loadingMonth = false;
   if (error) return fail(error);
 
-  state.months[ym] = (data as Tx[]).map((t) => ({ ...t, amount: Number(t.amount), qty: Number(t.qty) }));
+  state.months[ym] = (rows as Tx[]).map(normalizeTx);
 };
 
-/** Months that have any data at all, for the analysis month picker. */
+/** Months that have any data at all, for the month pickers. */
 export const loadKnownMonths = async () => {
-  const { data, error } = await supabase
-    .from('ft_transactions')
-    .select('occurred_on')
-    .order('occurred_on', { ascending: false });
+  const { rows, error } = await fetchAll((from, to) =>
+    supabase.from('ft_transactions').select('occurred_on').order('occurred_on', { ascending: false }).range(from, to)
+  );
 
   if (error) return fail(error);
 
-  const set = new Set((data as { occurred_on: string }[]).map((r) => r.occurred_on.slice(0, 7)));
+  const set = new Set((rows as { occurred_on: string }[]).map((r) => r.occurred_on.slice(0, 7)));
   set.add(currentMonth());
   knownMonths.value = [...set].sort().reverse();
 };
@@ -358,7 +493,7 @@ export const loadSuggestions = async () => {
     .select('category_id, note, amount, kind, occurred_on')
     .neq('note', '')
     .order('occurred_on', { ascending: false })
-    .limit(2000);
+    .limit(1000);
 
   if (error) return fail(error);
 
@@ -398,15 +533,20 @@ export interface NewTx {
   date?: string;
   person?: string | null;
   lendId?: string | null;
+  /** undefined = use the default account, null = deliberately no account */
   accountId?: string | null;
   toAccountId?: string | null;
+  goalId?: string | null;
+  fee?: number;
 }
 
 export const addTx = async (input: NewTx) => {
+  if (input.kind === 'withdrawal' && !need3()) return null;
+
   const resolvedAccountId =
     input.accountId !== undefined
       ? input.accountId
-      : input.kind === 'income' || input.kind === 'repayment'
+      : input.kind === 'income' || input.kind === 'repayment' || input.kind === 'withdrawal'
         ? (defaultIncomeAccount.value?.id ?? null)
         : (defaultExpenseAccount.value?.id ?? null);
 
@@ -428,32 +568,90 @@ export const addTx = async (input: NewTx) => {
     row.to_account_id = input.toAccountId ?? null;
   }
 
+  if (state.schemaV3Ready) {
+    row.fee = input.fee ?? 0;
+    row.goal_id = input.goalId ?? null;
+  }
+
   const { data, error } = await supabase.from('ft_transactions').insert(row).select('*').single();
   if (error) {
     fail(error);
     return null;
   }
 
-  const tx: Tx = { ...(data as Tx), amount: Number(data.amount), qty: Number(data.qty) };
+  const tx = normalizeTx(data as Tx);
   const ym = tx.occurred_on.slice(0, 7);
 
   if (state.months[ym]) state.months[ym].unshift(tx);
   if (!knownMonths.value.includes(ym)) knownMonths.value = [...knownMonths.value, ym].sort().reverse();
 
-  if (tx.account_id) {
+  if (tx.account_id || tx.goal_id) {
     state.balanceTxs.push({
       id: tx.id,
       kind: tx.kind,
       amount: tx.amount,
-      account_id: tx.account_id,
-      to_account_id: tx.to_account_id ?? null
+      fee: tx.fee ?? 0,
+      occurred_on: tx.occurred_on,
+      account_id: tx.account_id ?? null,
+      to_account_id: tx.to_account_id ?? null,
+      goal_id: tx.goal_id ?? null
     });
   }
+
+  if (tx.kind === 'investment' || tx.kind === 'withdrawal') state.investTxs.unshift(tx);
 
   void loadSuggestions();
   if (tx.kind === 'lending' || tx.kind === 'repayment') void loadLendings();
 
   return tx;
+};
+
+export interface TxPatch {
+  amount?: number;
+  date?: string;
+  note?: string;
+  categoryId?: string | null;
+  accountId?: string | null;
+  toAccountId?: string | null;
+  goalId?: string | null;
+  fee?: number;
+}
+
+/** Edit an existing entry (fix its amount, date, payment method, fund, charges...). */
+export const updateTx = async (id: string, patch: TxPatch) => {
+  const row: Record<string, unknown> = {};
+
+  if (patch.amount !== undefined) row.amount = patch.amount;
+  if (patch.date !== undefined) row.occurred_on = patch.date;
+  if (patch.note !== undefined) row.note = patch.note.trim();
+  if (patch.categoryId !== undefined) row.category_id = patch.categoryId;
+
+  if (state.schemaV2Ready) {
+    if (patch.accountId !== undefined) row.account_id = patch.accountId;
+    if (patch.toAccountId !== undefined) row.to_account_id = patch.toAccountId;
+  }
+
+  if (state.schemaV3Ready) {
+    if (patch.fee !== undefined) row.fee = patch.fee;
+    if (patch.goalId !== undefined) row.goal_id = patch.goalId;
+  }
+
+  const { error } = await supabase.from('ft_transactions').update(row).eq('id', id);
+  if (error) {
+    fail(error);
+    return false;
+  }
+
+  // the date may have moved the entry to another month, so refresh everything that is cached
+  await Promise.all([
+    ...Object.keys(state.months).map((ym) => loadMonth(ym, true)),
+    loadBalanceTxs(),
+    loadInvestments(),
+    loadLendings(),
+    loadKnownMonths()
+  ]);
+  void loadSuggestions();
+  return true;
 };
 
 export const deleteTx = async (id: string) => {
@@ -464,6 +662,7 @@ export const deleteTx = async (id: string) => {
     state.months[ym] = state.months[ym].filter((t) => t.id !== id);
   }
   state.balanceTxs = state.balanceTxs.filter((t) => t.id !== id);
+  state.investTxs = state.investTxs.filter((t) => t.id !== id);
 
   void loadLendings();
 };
@@ -555,6 +754,11 @@ export const archiveAccount = async (id: string) => {
   }
 };
 
+/** Accounts that hold saved money (emergency fund / savings): moving money here counts as saving. */
+export const savingsAccountIds = computed(
+  () => new Set(state.accounts.filter((a) => !a.archived && isSavingsAccount(a)).map((a) => a.id))
+);
+
 // --------------------------------------------------------------------- bills
 export const saveBill = async (input: Partial<Bill> & { name: string; amount: number }) => {
   if (!state.schemaV2Ready) return fail('Run tracker/supabase/schema_v2.sql in Supabase first.');
@@ -613,6 +817,7 @@ export const saveGoal = async (input: Partial<Goal> & { name: string; target: nu
   else state.goals.push(goal);
 };
 
+/** Adjust a goal's manual amount (entries linked to the goal keep counting on top). */
 export const contributeGoal = async (id: string, delta: number) => {
   const goal = state.goals.find((g) => g.id === id);
   if (!goal) return;
@@ -630,11 +835,10 @@ export const deleteGoal = async (id: string) => {
 
 // ----------------------------------------------------------------- recurring
 export const saveRecurring = async (input: Partial<Recurring> & { label: string; kind: Recurring['kind'] }) => {
-  const { data, error } = await supabase
-    .from('ft_recurring')
-    .upsert({ user_id: state.userId, ...input })
-    .select('*')
-    .single();
+  const payload: Record<string, unknown> = { user_id: state.userId, ...input };
+  if (!state.schemaV3Ready) delete payload.account_id;
+
+  const { data, error } = await supabase.from('ft_recurring').upsert(payload).select('*').single();
 
   if (error) return fail(error);
 
@@ -673,6 +877,7 @@ export const applyRecurring = async (ym: string) => {
     await addTx({
       kind: r.kind,
       categoryId: r.category_id,
+      accountId: r.account_id ?? undefined,
       note: r.label,
       qty: 1,
       amount: Number(r.amount),
@@ -688,18 +893,22 @@ export const applyRecurring = async (ym: string) => {
 // ------------------------------------------------------------------- lending
 /** Money lent out and how much of each has come back. */
 export const loadLendings = async () => {
-  const { data, error } = await supabase
-    .from('ft_transactions')
-    .select('*')
-    .in('kind', ['lending', 'repayment'])
-    .order('occurred_on', { ascending: false });
+  const { rows, error } = await fetchAll((from, to) =>
+    supabase
+      .from('ft_transactions')
+      .select('*')
+      .in('kind', ['lending', 'repayment'])
+      .order('occurred_on', { ascending: false })
+      .order('id')
+      .range(from, to)
+  );
 
   if (error) return fail(error);
 
-  const rows = (data as Tx[]).map((t) => ({ ...t, amount: Number(t.amount) }));
-  const repays = rows.filter((r) => r.kind === 'repayment');
+  const all = (rows as Tx[]).map((t) => ({ ...t, amount: Number(t.amount) }));
+  const repays = all.filter((r) => r.kind === 'repayment');
 
-  outstandingLendings.value = rows
+  outstandingLendings.value = all
     .filter((r) => r.kind === 'lending')
     .map((tx) => ({
       tx,
@@ -759,6 +968,7 @@ export const bootstrap = async () => {
   await loadSettings();
   await loadCategories();
   await loadAccounts();
+  await detectSchemaV3();
   await Promise.all([
     loadRecurring(),
     loadMonth(currentMonth()),
@@ -766,7 +976,8 @@ export const bootstrap = async () => {
     loadLendings(),
     loadBills(),
     loadGoals(),
-    loadBalanceTxs()
+    loadBalanceTxs(),
+    loadInvestments()
   ]);
   await loadSuggestions();
 
@@ -790,9 +1001,11 @@ export const signOut = async () => {
   state.bills = [];
   state.goals = [];
   state.balanceTxs = [];
+  state.investTxs = [];
   state.recurring = [];
   state.settings = { ...DEFAULT_SETTINGS };
   state.schemaV2Ready = true;
+  state.schemaV3Ready = false;
   state.userId = '';
   state.email = '';
   state.viewMonth = currentMonth();

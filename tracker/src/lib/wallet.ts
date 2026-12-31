@@ -1,4 +1,4 @@
-import type { Account, AccountPurpose, AccountType, Bill, BillKind, Goal, GoalCategory, Kind } from './types';
+import type { Account, AccountPurpose, AccountType, Bill, BillKind, Goal, GoalCategory, Kind, Tx } from './types';
 
 export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   cash: 'Cash',
@@ -30,52 +30,156 @@ export const GOAL_CATEGORY_LABELS: Record<GoalCategory, string> = {
   other: 'Other'
 };
 
+export const toIsoDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Accounts whose money is "set aside": money moved in here counts as saving, not spending. */
+export const isSavingsAccount = (a?: Pick<Account, 'purpose'> | null) =>
+  !!a && (a.purpose === 'emergency_fund' || a.purpose === 'savings');
+
+/**
+ * The day an account started being tracked. The opening balance describes the account on this
+ * day, so entries dated BEFORE it (e.g. an old investment entered today, dated last November)
+ * must not change the balance -- the opening balance already includes their effect.
+ */
+export const accountAsOf = (a: Pick<Account, 'created_at'>): string =>
+  a.created_at ? toIsoDate(new Date(a.created_at)) : '';
+
 export interface BalanceTx {
   kind: Kind;
   amount: number;
+  fee?: number;
+  occurred_on?: string;
   account_id?: string | null;
   to_account_id?: string | null;
+  goal_id?: string | null;
 }
 
 /**
  * Current balance per account.
- * Cash / bank: opening + income + repayment - expense - investment - lending - outgoing transfer + incoming transfer.
- * Credit card: amount owed = opening + expense/investment/lending/outgoing transfer - incoming transfer/repayment/income.
+ *   cash / bank:  opening
+ *                 + income, repayments, withdrawals (amount - charges), incoming transfers
+ *                 - expenses, investments, lendings, outgoing transfers
+ *   credit card:  the amount OWED -- spending raises it, payments (transfers in) lower it.
+ * Entries dated before the account was set up are ignored (see accountAsOf).
  */
 export const computeAccountBalances = (accounts: Account[], txs: BalanceTx[]): Record<string, number> => {
   const balances: Record<string, number> = {};
   const types: Record<string, AccountType> = {};
+  const since: Record<string, string> = {};
 
   for (const a of accounts) {
     balances[a.id] = Number(a.opening_balance) || 0;
     types[a.id] = a.type;
+    since[a.id] = accountAsOf(a);
   }
 
-  const apply = (id: string | null | undefined, delta: number) => {
+  const apply = (id: string | null | undefined, date: string | undefined, delta: number) => {
     if (!id || !(id in balances)) return;
-    // Credit cards track debt owed, so spending increases balance and payment decreases it
+    if (date && since[id] && date < since[id]) return;
+    // credit cards track debt owed, so the sign flips
     balances[id] += types[id] === 'credit_card' ? -delta : delta;
   };
 
   for (const tx of txs) {
     const amt = Number(tx.amount) || 0;
-    if (tx.kind === 'income' || tx.kind === 'repayment') {
-      apply(tx.account_id, amt);
-    } else if (tx.kind === 'expense' || tx.kind === 'investment' || tx.kind === 'lending') {
-      apply(tx.account_id, -amt);
-    } else if (tx.kind === 'transfer') {
-      apply(tx.account_id, -amt);
-      apply(tx.to_account_id, amt);
+    const fee = Number(tx.fee) || 0;
+
+    switch (tx.kind) {
+      case 'income':
+      case 'repayment':
+        apply(tx.account_id, tx.occurred_on, amt);
+        break;
+      case 'withdrawal':
+        apply(tx.account_id, tx.occurred_on, amt - fee);
+        break;
+      case 'expense':
+      case 'investment':
+      case 'lending':
+        apply(tx.account_id, tx.occurred_on, -amt);
+        break;
+      case 'transfer':
+        apply(tx.account_id, tx.occurred_on, -amt);
+        apply(tx.to_account_id, tx.occurred_on, amt);
+        break;
     }
   }
 
   return balances;
 };
 
-const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
+/** Investment money linked to goals: contributions add, withdrawals subtract. */
+export const goalContributionTotals = (txs: BalanceTx[]): Record<string, number> => {
+  const out: Record<string, number> = {};
+  for (const t of txs) {
+    if (!t.goal_id) continue;
+    const amt = Number(t.amount) || 0;
+    if (t.kind === 'investment' || t.kind === 'transfer') out[t.goal_id] = (out[t.goal_id] ?? 0) + amt;
+    else if (t.kind === 'withdrawal') out[t.goal_id] = (out[t.goal_id] ?? 0) - amt;
+  }
+  return out;
+};
 
-export const toIsoDate = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export interface FundRow {
+  id: string;
+  name: string;
+  invested: number;
+  withdrawn: number;
+  fees: number;
+  /** cost basis still in the market: invested - withdrawn (never below 0) */
+  holding: number;
+  entries: number;
+}
+
+export interface Portfolio {
+  invested: number;
+  withdrawn: number;
+  fees: number;
+  /** what you actually got into your accounts: withdrawn - fees */
+  received: number;
+  holding: number;
+  funds: FundRow[];
+}
+
+/** All-time investment position, per fund (category) and in total. */
+export const buildPortfolio = (txs: Tx[], nameOf: (id: string | null) => string): Portfolio => {
+  const map = new Map<string, FundRow>();
+
+  for (const t of txs) {
+    if (t.kind !== 'investment' && t.kind !== 'withdrawal') continue;
+    const id = t.category_id ?? 'none';
+    const row =
+      map.get(id) ??
+      ({ id, name: nameOf(t.category_id), invested: 0, withdrawn: 0, fees: 0, holding: 0, entries: 0 } as FundRow);
+
+    if (t.kind === 'investment') row.invested += Number(t.amount) || 0;
+    else {
+      row.withdrawn += Number(t.amount) || 0;
+      row.fees += Number(t.fee) || 0;
+    }
+    row.entries += 1;
+    map.set(id, row);
+  }
+
+  const funds = [...map.values()]
+    .map((f) => ({ ...f, holding: Math.max(0, f.invested - f.withdrawn) }))
+    .sort((a, b) => b.holding - a.holding || b.invested - a.invested);
+
+  const invested = funds.reduce((s, f) => s + f.invested, 0);
+  const withdrawn = funds.reduce((s, f) => s + f.withdrawn, 0);
+  const fees = funds.reduce((s, f) => s + f.fees, 0);
+
+  return {
+    invested,
+    withdrawn,
+    fees,
+    received: withdrawn - fees,
+    holding: funds.reduce((s, f) => s + f.holding, 0),
+    funds
+  };
+};
+
+const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
 
 /** Next date (>= from) on which a bill is charged. */
 export const nextBillDate = (bill: Bill, from: Date = new Date()): Date => {

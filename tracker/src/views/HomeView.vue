@@ -12,6 +12,7 @@ import {
   categoryById,
   loadMonth,
   outstandingLendings,
+  portfolio,
   store,
   txOf
 } from '../lib/store';
@@ -36,49 +37,102 @@ const greeting = computed(() => {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 });
 
-/** Monthly spending target (Settings → Monthly target), with days left in the month. */
-const budget = computed(() => {
-  const target = store.settings.monthly_budget;
-  if (!target) return null;
-
-  const now = new Date();
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysLeft = daysInMonth - now.getDate() + 1;
-  const left = target - s.value.expense;
-
-  return {
-    target,
-    left,
-    percent: Math.min(100, (s.value.expense / target) * 100),
-    perDayLeft: left > 0 ? left / daysLeft : 0,
-    daysLeft
-  };
-});
-
 const totalBankBalance = computed(() =>
   activeAccounts.value
     .filter((a) => a.type !== 'credit_card')
     .reduce((sum, a) => sum + (accountBalances.value[a.id] ?? 0), 0)
 );
 
-const nextBill = computed(() => upcomingBills(store.bills, 14)[0] ?? null);
+const cardOwed = computed(() =>
+  activeAccounts.value
+    .filter((a) => a.type === 'credit_card')
+    .reduce((sum, a) => sum + (accountBalances.value[a.id] ?? 0), 0)
+);
 
-const incomeGoal = computed(() => {
-  const target = store.settings.monthly_income_target;
-  if (!target) return null;
-  return { target, pct: Math.min(100, (s.value.income / target) * 100) };
+const daysLeft = computed(() => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
 });
 
-const sign = (kind: string) => (kind === 'income' || kind === 'repayment' ? '+' : '−');
+/**
+ * The three monthly targets, each measured against the right thing:
+ *   income target    <- money received (income only; withdrawals and repayments are not income)
+ *   spending budget  <- expenses only (investing / saving / lending are not spending)
+ *   savings target   <- investments + transfers into emergency-fund / savings accounts
+ */
+const targets = computed(() => {
+  const list: {
+    key: string;
+    label: string;
+    value: number;
+    target: number;
+    pct: number;
+    note: string;
+    color: string;
+    bad?: boolean;
+  }[] = [];
+
+  const income = store.settings.monthly_income_target;
+  if (income) {
+    const left = Math.max(0, income - s.value.income);
+    list.push({
+      key: 'income',
+      label: 'Income',
+      value: s.value.income,
+      target: income,
+      pct: Math.min(100, (s.value.income / income) * 100),
+      note: left ? `${money(left)} to go` : 'Target reached',
+      color: 'var(--income)'
+    });
+  }
+
+  const budget = store.settings.monthly_budget;
+  if (budget) {
+    const left = budget - s.value.expense;
+    list.push({
+      key: 'budget',
+      label: 'Spending budget',
+      value: s.value.expense,
+      target: budget,
+      pct: Math.min(100, (s.value.expense / budget) * 100),
+      note: left >= 0 ? `${money(left / daysLeft.value)}/day for ${daysLeft.value} days` : `${money(-left)} over budget`,
+      color: left >= 0 ? 'var(--expense)' : '#d6423f',
+      bad: left < 0
+    });
+  }
+
+  const savings = store.settings.monthly_savings_target;
+  if (savings) {
+    const left = Math.max(0, savings - s.value.saved);
+    list.push({
+      key: 'savings',
+      label: 'Saved / invested',
+      value: s.value.saved,
+      target: savings,
+      pct: Math.min(100, (s.value.saved / savings) * 100),
+      note: left ? `${money(left)} to go` : 'Target reached',
+      color: 'var(--invest)'
+    });
+  }
+
+  return list;
+});
+
+const nextBill = computed(() => upcomingBills(store.bills, 14)[0] ?? null);
+
+const sign = (kind: string) =>
+  kind === 'income' || kind === 'repayment' || kind === 'withdrawal' ? '+' : kind === 'transfer' ? '' : '−';
 
 const tint = (kind: string) =>
-  kind === 'income' || kind === 'repayment'
+  kind === 'income' || kind === 'repayment' || kind === 'withdrawal'
     ? 't-income'
     : kind === 'investment'
       ? 't-invest'
       : kind === 'lending'
         ? 't-lend'
-        : 't-expense';
+        : kind === 'transfer'
+          ? 't-accent'
+          : 't-expense';
 
 const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
 </script>
@@ -89,47 +143,49 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       <span class="pill">{{ s.count }} entries</span>
     </TopBar>
 
-    <!-- hero: live bank/cash balance (when accounts exist) + this month's cashflow -->
+    <!-- hero: the real money you hold across your accounts -->
     <section class="hero" style="cursor: pointer" @click="router.push('/wallet')">
       <template v-if="activeAccounts.length">
-        <div class="k">Total bank &amp; cash balance</div>
+        <div class="k">Money in your accounts</div>
         <div class="big">{{ money(totalBankBalance) }}</div>
       </template>
       <template v-else>
-        <div class="k">{{ monthLabel(ym) }} cashflow (Income − Spent)</div>
+        <div class="k">Left after spending in {{ monthLabel(ym) }}</div>
         <div class="big">{{ money(s.net) }}</div>
       </template>
 
       <div class="split">
         <div>
-          <div class="k">{{ monthLabel(ym) }} income</div>
+          <div class="k">Income</div>
           <div class="v">{{ money(s.income) }}</div>
         </div>
         <div>
-          <div class="k">{{ monthLabel(ym) }} spent</div>
+          <div class="k">Spent</div>
           <div class="v">{{ money(s.expense) }}</div>
         </div>
       </div>
 
-      <div v-if="activeAccounts.length" class="row" style="position: relative; z-index: 1; justify-content: space-between; margin-top: 10px">
-        <span class="k">{{ monthLabel(ym) }} cashflow: {{ money(s.net) }}</span>
-        <span class="k">Tap for accounts ›</span>
-      </div>
-
-      <div v-if="budget" style="position: relative; z-index: 1; margin-top: 14px">
-        <div class="row" style="justify-content: space-between">
-          <span class="k">Budget {{ money(budget.target) }}</span>
-          <span class="k">
-            {{
-              budget.left >= 0
-                ? `${money(budget.perDayLeft)}/day for ${budget.daysLeft} days`
-                : `${money(-budget.left)} over`
-            }}
-          </span>
-        </div>
-        <div class="meter"><i :style="{ width: `${budget.percent}%` }"></i></div>
+      <div
+        class="row"
+        style="position: relative; z-index: 1; justify-content: space-between; margin-top: 10px; flex-wrap: wrap"
+      >
+        <span class="k">{{ money(s.saved) }} saved / invested this month</span>
+        <span v-if="cardOwed" class="k">Card owed {{ money(cardOwed) }}</span>
+        <span v-else class="k">Tap for accounts ›</span>
       </div>
     </section>
+
+    <!-- monthly targets -->
+    <div v-if="targets.length" class="panel" style="margin-top: 12px">
+      <div v-for="t in targets" :key="t.key" class="target">
+        <div class="row" style="justify-content: space-between">
+          <strong style="font-size: 13px">{{ t.label }}</strong>
+          <span class="tiny" :class="t.bad ? 'c-expense' : 'muted'">{{ t.note }}</span>
+        </div>
+        <div class="meter" :style="{ '--tint': t.color }"><i :style="{ width: `${t.pct}%` }"></i></div>
+        <div class="tiny muted">{{ money(t.value) }} of {{ money(t.target) }}</div>
+      </div>
+    </div>
 
     <!-- quick actions -->
     <div class="actions">
@@ -151,18 +207,18 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       </RouterLink>
     </div>
 
-      <div v-if="nextBill" class="panel row" style="margin-top: 12px; cursor: pointer" @click="router.push('/wallet')">
-        <span class="avatar t-expense"><Icon name="calendar" :size="18" /></span>
-        <div style="flex: 1; min-width: 0">
-          <div style="font-weight: 650">{{ nextBill.bill.name }}</div>
-          <div class="muted tiny">
-            {{ nextBill.daysLeft === 0 ? 'Due today' : `Due in ${nextBill.daysLeft} days` }} · {{ nextBill.date }}
-          </div>
+    <div v-if="nextBill" class="panel row" style="cursor: pointer" @click="router.push('/wallet')">
+      <span class="avatar t-expense"><Icon name="calendar" :size="18" /></span>
+      <div style="flex: 1; min-width: 0">
+        <div style="font-weight: 650">{{ nextBill.bill.name }}</div>
+        <div class="muted tiny">
+          {{ nextBill.daysLeft === 0 ? 'Due today' : `Due in ${nextBill.daysLeft} days` }} · {{ nextBill.date }}
         </div>
-        <strong class="c-expense">{{ money(nextBill.bill.amount) }}</strong>
       </div>
+      <strong class="c-expense">{{ money(nextBill.bill.amount) }}</strong>
+    </div>
 
-      <div class="section-title">This month</div>
+    <div class="section-title">This month</div>
 
     <div class="cards">
       <button class="card t-expense" @click="router.push('/analysis')">
@@ -178,17 +234,17 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       </button>
 
       <button class="card t-invest" @click="router.push('/investment')">
-        <span class="label">Invested</span>
-        <span class="value">{{ money(s.investment) }}</span>
-        <span class="sub">Still yours</span>
+        <span class="label">Total invested</span>
+        <span class="value">{{ money(portfolio.holding) }}</span>
+        <span class="sub">
+          {{ s.investment ? `+${money(s.investment)} this month` : 'All-time, still yours' }}
+        </span>
       </button>
 
       <button class="card t-income" @click="router.push('/income')">
-        <span class="label">Income</span>
-        <span class="value">{{ money(s.income) }}</span>
-        <span class="sub">
-          {{ incomeGoal ? `${Math.round(incomeGoal.pct)}% of ${money(incomeGoal.target)}` : 'Tap to add income' }}
-        </span>
+        <span class="label">Left over</span>
+        <span class="value">{{ money(s.leftover) }}</span>
+        <span class="sub">After spending &amp; saving</span>
       </button>
     </div>
 
@@ -214,8 +270,22 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
             {{ dayLabel(t.occurred_on) }}
           </div>
         </div>
-        <div class="amt" :style="{ color: 'var(--tint)' }">{{ sign(t.kind) }}{{ money(t.amount) }}</div>
+        <div class="amt" :style="{ color: 'var(--tint)' }">
+          {{ sign(t.kind) }}{{ money(t.kind === 'withdrawal' ? t.amount - (t.fee ?? 0) : t.amount) }}
+        </div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.target + .target {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.target .meter {
+  margin: 6px 0 4px;
+}
+</style>

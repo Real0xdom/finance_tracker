@@ -1,4 +1,5 @@
-import { categoryById, txOf } from './store';
+﻿import { accountById, categoryById, store, txOf } from './store';
+import { isSavingsAccount } from './wallet';
 import type { Tx } from './types';
 
 export interface MonthSummary {
@@ -10,8 +11,17 @@ export interface MonthSummary {
   lent: number;
   /** lendings that came back this month */
   recovered: number;
-  /** income - expense - investment; lending is excluded because it returns */
+  /** income - expense: what was left after spending. Investing / saving is NOT spending. */
   net: number;
+  /** money put aside this month: investments + transfers into emergency-fund / savings accounts */
+  saved: number;
+  /** the part of `saved` that went into emergency-fund / savings accounts */
+  savedToAccounts: number;
+  /** taken out of investments this month (gross) and the charges paid on it */
+  withdrawn: number;
+  withdrawalFees: number;
+  /** net - saved: money neither spent nor put aside (it simply sits in your accounts) */
+  leftover: number;
   count: number;
   days: number;
   perDay: number;
@@ -37,6 +47,15 @@ export const summarize = (ym: string): MonthSummary => {
   const expense = sum(of('expense'));
   const income = sum(of('income'));
   const investment = sum(of('investment'));
+
+  // moving money INTO an emergency-fund / savings account is saving, not spending
+  const savedToAccounts = sum(
+    of('transfer').filter(
+      (t) => isSavingsAccount(accountById(t.to_account_id)) && !isSavingsAccount(accountById(t.account_id))
+    )
+  );
+  const saved = investment + savedToAccounts;
+
   const days = daysElapsed(ym);
   const byCat = categoryTotals(ym, 'expense');
 
@@ -47,7 +66,12 @@ export const summarize = (ym: string): MonthSummary => {
     investment,
     lent: sum(of('lending')),
     recovered: sum(of('repayment')),
-    net: income - expense - investment,
+    net: income - expense,
+    saved,
+    savedToAccounts,
+    withdrawn: sum(of('withdrawal')),
+    withdrawalFees: of('withdrawal').reduce((s, t) => s + (t.fee ?? 0), 0),
+    leftover: income - expense - saved,
     count: rows.length,
     days,
     perDay: days ? expense / days : 0,
@@ -136,16 +160,25 @@ export const observations = (ym: string, prev?: string): string[] => {
   notes.push(`You are averaging ${Math.round(s.perDay)} per day across ${s.days} days.`);
 
   if (s.income) {
-    const rate = ((s.income - s.expense - s.investment) / s.income) * 100;
+    const kept = ((s.income - s.expense) / s.income) * 100;
     notes.push(
-      rate >= 0
-        ? `You kept ${Math.round(rate)}% of your income this month.`
-        : `You spent ${Math.round(-rate)}% more than you earned this month.`
+      kept >= 0
+        ? `You kept ${Math.round(kept)}% of your income after spending, and put ${Math.round((s.saved / s.income) * 100)}% of it aside (invested or saved).`
+        : `You spent ${Math.round(-kept)}% more than you earned this month.`
     );
   }
 
-  if (s.investment) {
-    notes.push(`${Math.round(s.investment)} went into investments — that is money you still own, not spend.`);
+  if (s.saved) {
+    notes.push(
+      `${Math.round(s.saved)} was put aside (investments and emergency/savings transfers) — that is money you still own, not spend.`
+    );
+  }
+
+  const savingsTarget = store.settings.monthly_savings_target;
+  if (savingsTarget) {
+    notes.push(
+      `Savings target: ${Math.round(s.saved)} of ${Math.round(savingsTarget)} (${Math.round((s.saved / savingsTarget) * 100)}%).`
+    );
   }
 
   if (s.lent) {

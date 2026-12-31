@@ -24,6 +24,7 @@ interface RawAccount {
   is_default_expense: boolean;
   is_default_income: boolean;
   archived: boolean;
+  created_at?: string;
 }
 
 interface RawBill {
@@ -60,10 +61,12 @@ interface RawCategory {
 interface RawTx {
   id: string;
   occurred_on: string;
-  kind: 'expense' | 'income' | 'investment' | 'lending' | 'repayment' | 'transfer';
+  kind: 'expense' | 'income' | 'investment' | 'lending' | 'repayment' | 'transfer' | 'withdrawal';
   category_id: string | null;
   account_id: string | null;
   to_account_id: string | null;
+  goal_id?: string | null;
+  fee?: number;
   note: string;
   qty: number;
   amount: number;
@@ -77,6 +80,7 @@ interface PhoneUserData {
     currency?: string;
     monthly_budget?: number | null;
     monthly_income_target?: number | null;
+    monthly_savings_target?: number | null;
   };
   categories: RawCategory[];
   accounts: RawAccount[];
@@ -98,7 +102,9 @@ const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-0
 const SERVER_INSTRUCTIONS = `Read-only access to the user's personal finance data from their Money mobile app:
 daily/monthly expenses, income, investments, lendings & repayments, accounts (Cash, banks like Kotak & Axis, credit cards)
 with live balances, recurring bills/subscriptions with due dates, savings goals (emergency fund, trips, purchases),
-and monthly spending & income targets. Start with get_financial_overview.`;
+the all-time investment portfolio (with withdrawals and charges), and monthly income / spending / savings targets.
+Start with get_financial_overview. Balances honour that each account only reflects entries dated on/after the day it
+was set up. Withdrawals from investments pay charges (the account receives amount minus charges).`;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -148,22 +154,74 @@ const buildView = (raw: PhoneUserData, now = new Date()) => {
   const accMap = new Map((raw.accounts ?? []).map((a) => [a.id, a]));
   const txs = (raw.transactions ?? []).map((t) => ({ ...t, amount: Number(t.amount) }));
 
-  // Compute live account balances
+  // Live account balances. Same rules as the app: an entry dated BEFORE the account was set up is
+  // already part of its opening balance, so it must not change the balance again.
   const balances: Record<string, number> = {};
-  for (const a of raw.accounts ?? []) balances[a.id] = Number(a.opening_balance ?? 0);
-  const apply = (id: string | null | undefined, delta: number) => {
+  const since: Record<string, string> = {};
+  const localDate = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  for (const a of raw.accounts ?? []) {
+    balances[a.id] = Number(a.opening_balance ?? 0);
+    since[a.id] = localDate(a.created_at);
+  }
+  const apply = (id: string | null | undefined, date: string, delta: number) => {
     if (!id || !(id in balances)) return;
+    if (since[id] && date < since[id]) return;
     const acc = accMap.get(id);
     balances[id] += acc?.type === 'credit_card' ? -delta : delta;
   };
   for (const t of txs) {
-    if (t.kind === 'income' || t.kind === 'repayment') apply(t.account_id, t.amount);
-    else if (t.kind === 'expense' || t.kind === 'investment' || t.kind === 'lending') apply(t.account_id, -t.amount);
+    const fee = Number(t.fee ?? 0);
+    if (t.kind === 'income' || t.kind === 'repayment') apply(t.account_id, t.occurred_on, t.amount);
+    else if (t.kind === 'withdrawal') apply(t.account_id, t.occurred_on, t.amount - fee);
+    else if (t.kind === 'expense' || t.kind === 'investment' || t.kind === 'lending')
+      apply(t.account_id, t.occurred_on, -t.amount);
     else if (t.kind === 'transfer') {
-      apply(t.account_id, -t.amount);
-      apply(t.to_account_id, t.amount);
+      apply(t.account_id, t.occurred_on, -t.amount);
+      apply(t.to_account_id, t.occurred_on, t.amount);
     }
   }
+
+  const isSavingsAcc = (id: string | null | undefined) => {
+    const p = id ? accMap.get(id)?.purpose : undefined;
+    return p === 'emergency_fund' || p === 'savings';
+  };
+
+  // Investment position, all time (cost basis)
+  const portfolio = () => {
+    const funds = new Map<string, { invested: number; withdrawn: number; charges: number }>();
+    for (const t of txs) {
+      if (t.kind !== 'investment' && t.kind !== 'withdrawal') continue;
+      const name = (t.category_id && catMap.get(t.category_id)) || 'Uncategorised';
+      const f = funds.get(name) ?? { invested: 0, withdrawn: 0, charges: 0 };
+      if (t.kind === 'investment') f.invested += t.amount;
+      else {
+        f.withdrawn += t.amount;
+        f.charges += Number(t.fee ?? 0);
+      }
+      funds.set(name, f);
+    }
+    const rows = [...funds.entries()]
+      .map(([name, f]) => ({
+        name,
+        invested: r2(f.invested),
+        withdrawn: r2(f.withdrawn),
+        charges: r2(f.charges),
+        holding: r2(Math.max(0, f.invested - f.withdrawn))
+      }))
+      .sort((a, b) => b.holding - a.holding);
+    return {
+      note: 'All-time. holding = invested minus withdrawn (cost basis). A withdrawal pays charges; the account receives amount minus charges.',
+      invested: r2(rows.reduce((s, f) => s + f.invested, 0)),
+      withdrawn: r2(rows.reduce((s, f) => s + f.withdrawn, 0)),
+      chargesPaid: r2(rows.reduce((s, f) => s + f.charges, 0)),
+      stillInvested: r2(rows.reduce((s, f) => s + f.holding, 0)),
+      funds: rows
+    };
+  };
 
   const accounts = () =>
     (raw.accounts ?? [])
@@ -185,6 +243,10 @@ const buildView = (raw: PhoneUserData, now = new Date()) => {
     const income = sumKind('income');
     const expense = sumKind('expense');
     const investment = sumKind('investment');
+    const savedToAccounts = rows
+      .filter((t) => t.kind === 'transfer' && isSavingsAcc(t.to_account_id) && !isSavingsAcc(t.account_id))
+      .reduce((s, t) => s + t.amount, 0);
+    const saved = investment + savedToAccounts;
     const lent = sumKind('lending');
     const recovered = sumKind('repayment');
     return {
@@ -192,9 +254,13 @@ const buildView = (raw: PhoneUserData, now = new Date()) => {
       income: r2(income),
       expense: r2(expense),
       investment: r2(investment),
+      savedToEmergencyOrSavingsAccounts: r2(savedToAccounts),
+      totalSavedOrInvested: r2(saved),
+      withdrawnFromInvestments: r2(sumKind('withdrawal')),
       lent: r2(lent),
       recovered: r2(recovered),
-      netKept: r2(income - expense - investment),
+      leftAfterSpending: r2(income - expense),
+      leftOverAfterSpendingAndSaving: r2(income - expense - saved),
       count: rows.length
     };
   };
@@ -273,19 +339,30 @@ const buildView = (raw: PhoneUserData, now = new Date()) => {
     const thisMonth = summarizeMonth(currentYm);
     const incTarget = raw.settings?.monthly_income_target ? Number(raw.settings.monthly_income_target) : null;
     const spendBudget = raw.settings?.monthly_budget ? Number(raw.settings.monthly_budget) : null;
+    const savingsTarget = raw.settings?.monthly_savings_target ? Number(raw.settings.monthly_savings_target) : null;
+
+    // entries linked to a goal count toward it on top of its manual amount
+    const linked: Record<string, number> = {};
+    for (const t of txs) {
+      if (!t.goal_id) continue;
+      if (t.kind === 'investment' || t.kind === 'transfer') linked[t.goal_id] = (linked[t.goal_id] ?? 0) + t.amount;
+      else if (t.kind === 'withdrawal') linked[t.goal_id] = (linked[t.goal_id] ?? 0) - t.amount;
+    }
 
     return {
       currency,
       monthlyIncomeTarget: incTarget,
       monthlySpendingBudget: spendBudget,
+      monthlySavingsTarget: savingsTarget,
       thisMonth: {
         ...thisMonth,
         incomeTargetProgressPct: incTarget ? Math.round((thisMonth.income / incTarget) * 100) : null,
-        spendingBudgetUsedPct: spendBudget ? Math.round((thisMonth.expense / spendBudget) * 100) : null
+        spendingBudgetUsedPct: spendBudget ? Math.round((thisMonth.expense / spendBudget) * 100) : null,
+        savingsTargetProgressPct: savingsTarget ? Math.round((thisMonth.totalSavedOrInvested / savingsTarget) * 100) : null
       },
       goals: (raw.goals ?? []).map((g) => {
         const target = Number(g.target);
-        const saved = Number(g.saved);
+        const saved = Math.max(0, Number(g.saved) + (linked[g.id] ?? 0));
         const remaining = Math.max(0, target - saved);
         return {
           name: g.name,
@@ -373,6 +450,7 @@ const buildView = (raw: PhoneUserData, now = new Date()) => {
       topExpenseCategories: breakdown({ month: ym, kind: 'expense' }).categories.slice(0, 8),
       accounts: accounts(),
       targets: goalsAndTargets(),
+      investments: portfolio(),
       upcomingBills: bills(30).upcoming,
       lending: lending()
     };
@@ -390,12 +468,13 @@ const buildView = (raw: PhoneUserData, now = new Date()) => {
       accounts: accounts(),
       bills: bills(90),
       ...goalsAndTargets(),
+      investments: portfolio(),
       lending: lending(),
       recentTransactions: transactions({ limit: 150 }).transactions
     };
   };
 
-  return { overview, breakdown, transactions, accounts, bills, goalsAndTargets, lending, snapshot, currency };
+  return { overview, breakdown, transactions, accounts, bills, goalsAndTargets, lending, portfolio, snapshot, currency };
 };
 
 const TOOLS = [
@@ -466,6 +545,13 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} }
   },
   {
+    name: 'get_investments',
+    title: 'Investment portfolio',
+    description:
+      'All-time investment position: total invested, withdrawn, charges paid and what is still invested, per fund.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
     name: 'get_full_snapshot',
     title: 'Full data snapshot',
     description: 'Everything in one compact JSON document.',
@@ -500,6 +586,8 @@ const callTool = (raw: PhoneUserData, name: string, args: Record<string, unknown
       return view.goalsAndTargets();
     case 'get_lending':
       return view.lending();
+    case 'get_investments':
+      return view.portfolio();
     case 'get_full_snapshot':
       return view.snapshot();
     default:
