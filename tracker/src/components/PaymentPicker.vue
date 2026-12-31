@@ -27,7 +27,7 @@ const hint = computed(() => {
   const chosen = model.value ? accountById(model.value) : undefined;
 
   if (props.spending && chosen && isSavingsAccount(chosen)) {
-    return `${chosen.name} is set aside for ${chosen.purpose === 'emergency_fund' ? 'your emergency fund' : 'savings'} — spending from it lowers your savings.`;
+    return `Paying from ${chosen.name}, which is set aside for ${chosen.purpose === 'emergency_fund' ? 'your emergency fund' : 'savings'} — its balance will go down.`;
   }
 
   if (!model.value) {

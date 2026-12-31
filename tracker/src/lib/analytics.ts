@@ -1,4 +1,4 @@
-﻿import { accountById, categoryById, store, txOf } from './store';
+import { accountById, categoryById, store, txOf } from './store';
 import { isSavingsAccount } from './wallet';
 import type { Tx } from './types';
 

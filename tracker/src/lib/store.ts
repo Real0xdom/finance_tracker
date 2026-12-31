@@ -164,8 +164,8 @@ export const rememberAccount = (group: string, id: string | null) => {
 
 /**
  * Last used account for a group (expense / income / investment / lending), else the matching default.
- * Spending (expense / lending) never silently lands on an emergency-fund or savings account: that would
- * quietly drain money you set aside, so those accounts are only used if picked on purpose.
+ * Whatever you picked last always wins. Only the automatic fallback avoids emergency-fund / savings
+ * accounts for spending, so the app never routes spending there on its own.
  */
 export const preferredAccountId = (group: string): string | null => {
   const spending = group === 'expense' || group === 'lending';
@@ -173,7 +173,7 @@ export const preferredAccountId = (group: string): string | null => {
 
   const last = readLast()[group];
   const lastAcc = last ? activeAccounts.value.find((a) => a.id === last) : undefined;
-  if (lastAcc && ok(lastAcc)) return lastAcc.id;
+  if (lastAcc) return lastAcc.id;
 
   const def = group === 'income' ? defaultIncomeAccount.value : defaultExpenseAccount.value;
   if (def && ok(def)) return def.id;
