@@ -5,6 +5,7 @@ import type { Tx } from '../lib/types';
 import { todayISO } from '../lib/format';
 import Icon from './Icon.vue';
 import PaymentPicker from './PaymentPicker.vue';
+import StockPicker from './StockPicker.vue';
 
 /**
  * Bottom sheet to correct an existing entry: amount, date, fund/category, payment method,
@@ -21,7 +22,9 @@ const f = reactive({
   categoryId: '' as string,
   accountId: null as string | null,
   toAccountId: '' as string,
-  goalId: '' as string
+  goalId: '' as string,
+  symbol: '' as string,
+  units: '' as string
 });
 
 const saving = reactive({ on: false });
@@ -38,7 +41,9 @@ watch(
       categoryId: t.category_id ?? '',
       accountId: t.account_id ?? null,
       toAccountId: t.to_account_id ?? '',
-      goalId: t.goal_id ?? ''
+      goalId: t.goal_id ?? '',
+      symbol: t.symbol ?? '',
+      units: t.units ? String(t.units) : ''
     });
   },
   { immediate: true }
@@ -54,6 +59,7 @@ const categoryKind = computed(() => {
 
 const categories = computed(() => (categoryKind.value ? categoriesOf(categoryKind.value) : []));
 const canLinkGoal = computed(() => ['investment', 'transfer', 'withdrawal'].includes(props.tx?.kind ?? ''));
+const isInvestmentKind = computed(() => props.tx?.kind === 'investment' || props.tx?.kind === 'withdrawal');
 const received = computed(() => (Number(f.amount) || 0) - (Number(f.fee) || 0));
 
 const pickerLabel = computed(() => {
@@ -74,7 +80,9 @@ const save = async () => {
     accountId: f.accountId,
     toAccountId: props.tx.kind === 'transfer' ? f.toAccountId || null : undefined,
     fee: props.tx.kind === 'withdrawal' ? Number(f.fee) || 0 : undefined,
-    goalId: canLinkGoal.value ? f.goalId || null : undefined
+    goalId: canLinkGoal.value ? f.goalId || null : undefined,
+    symbol: isInvestmentKind.value ? f.symbol.trim().toUpperCase() || null : undefined,
+    units: isInvestmentKind.value ? (Number(f.units) > 0 ? Number(f.units) : null) : undefined
   });
 
   saving.on = false;
@@ -144,6 +152,14 @@ const save = async () => {
               <option v-for="g in store.goals" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
           </label>
+
+          <template v-if="isInvestmentKind && store.schemaV4Ready">
+            <StockPicker v-model="f.symbol" />
+            <label v-if="f.symbol" class="field">
+              <span>Shares / units</span>
+              <input v-model="f.units" class="input" inputmode="decimal" placeholder="e.g. 5" />
+            </label>
+          </template>
 
           <label class="field">
             <span>Remarks</span>

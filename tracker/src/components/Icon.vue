@@ -30,7 +30,8 @@ export type IconName =
   | 'flag'
   | 'plug'
   | 'copy'
-  | 'edit';
+  | 'edit'
+  | 'refresh';
 
 withDefaults(defineProps<{ name: IconName; size?: number | string; stroke?: number }>(), {
   size: 22,
@@ -144,6 +145,12 @@ withDefaults(defineProps<{ name: IconName; size?: number | string; stroke?: numb
     </template>
     <template v-else-if="name === 'edit'">
       <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+    </template>
+    <template v-else-if="name === 'refresh'">
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M16 16h5v5" />
     </template>
   </svg>
 </template>

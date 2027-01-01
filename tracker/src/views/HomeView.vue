@@ -10,9 +10,9 @@ import {
   accountById,
   activeAccounts,
   categoryById,
+  livePortfolio,
   loadMonth,
   outstandingLendings,
-  portfolio,
   store,
   txOf
 } from '../lib/store';
@@ -234,10 +234,18 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       </button>
 
       <button class="card t-invest" @click="router.push('/investment')">
-        <span class="label">Total invested</span>
-        <span class="value">{{ money(portfolio.holding) }}</span>
+        <span class="label">{{ livePortfolio.hasLiveValues ? 'Portfolio value' : 'Total invested' }}</span>
+        <span class="value">{{ money(livePortfolio.totalCurrentValue) }}</span>
         <span class="sub">
-          {{ s.investment ? `+${money(s.investment)} this month` : 'All-time, still yours' }}
+          <template v-if="livePortfolio.hasLiveValues">
+            <span :class="livePortfolio.totalPnl >= 0 ? 'c-income' : 'c-expense'">
+              {{ livePortfolio.totalPnl >= 0 ? '+' : '' }}{{ money(livePortfolio.totalPnl) }}
+              ({{ livePortfolio.totalPnl >= 0 ? '+' : '' }}{{ livePortfolio.totalPnlPct.toFixed(1) }}%)
+            </span>
+          </template>
+          <template v-else>
+            {{ s.investment ? `+${money(s.investment)} this month` : 'All-time, still yours' }}
+          </template>
         </span>
       </button>
 

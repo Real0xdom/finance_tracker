@@ -131,6 +131,22 @@ export interface FundRow {
   entries: number;
 }
 
+export interface StockHolding {
+  symbol: string;
+  name: string;
+  categoryId: string | null;
+  /** net shares / units currently held (bought - sold, never below 0) */
+  units: number;
+  boughtUnits: number;
+  invested: number;
+  withdrawn: number;
+  fees: number;
+  /** average-cost basis of remaining shares (or invested - withdrawn when units are not recorded) */
+  costBasis: number;
+  avgBuyPrice: number;
+  entries: number;
+}
+
 export interface Portfolio {
   invested: number;
   withdrawn: number;
@@ -139,11 +155,27 @@ export interface Portfolio {
   received: number;
   holding: number;
   funds: FundRow[];
+  /** stock / ETF holdings grouped by ticker symbol */
+  holdings: StockHolding[];
 }
 
-/** All-time investment position, per fund (category) and in total. */
+/** All-time investment position, per fund (category), per stock ticker, and in total. */
 export const buildPortfolio = (txs: Tx[], nameOf: (id: string | null) => string): Portfolio => {
   const map = new Map<string, FundRow>();
+  const stockMap = new Map<
+    string,
+    {
+      symbol: string;
+      name: string;
+      categoryId: string | null;
+      boughtUnits: number;
+      soldUnits: number;
+      invested: number;
+      withdrawn: number;
+      fees: number;
+      entries: number;
+    }
+  >();
 
   for (const t of txs) {
     if (t.kind !== 'investment' && t.kind !== 'withdrawal') continue;
@@ -159,11 +191,61 @@ export const buildPortfolio = (txs: Tx[], nameOf: (id: string | null) => string)
     }
     row.entries += 1;
     map.set(id, row);
+
+    const sym = t.symbol?.trim().toUpperCase();
+    if (sym) {
+      const s =
+        stockMap.get(sym) ?? {
+          symbol: sym,
+          name: t.note?.trim() || nameOf(t.category_id) || sym,
+          categoryId: t.category_id,
+          boughtUnits: 0,
+          soldUnits: 0,
+          invested: 0,
+          withdrawn: 0,
+          fees: 0,
+          entries: 0
+        };
+      const u = Number(t.units ?? 0) || 0;
+      if (t.kind === 'investment') {
+        s.invested += Number(t.amount) || 0;
+        s.boughtUnits += u;
+      } else {
+        s.withdrawn += Number(t.amount) || 0;
+        s.fees += Number(t.fee) || 0;
+        s.soldUnits += u;
+      }
+      s.entries += 1;
+      stockMap.set(sym, s);
+    }
   }
 
   const funds = [...map.values()]
     .map((f) => ({ ...f, holding: Math.max(0, f.invested - f.withdrawn) }))
     .sort((a, b) => b.holding - a.holding || b.invested - a.invested);
+
+  const holdings: StockHolding[] = [...stockMap.values()]
+    .map((s) => {
+      const units = Math.max(0, Math.round((s.boughtUnits - s.soldUnits) * 10000) / 10000);
+      const avgBuyPrice = s.boughtUnits > 0 ? s.invested / s.boughtUnits : 0;
+      const costBasis =
+        s.boughtUnits > 0 ? Math.max(0, units * avgBuyPrice) : Math.max(0, s.invested - s.withdrawn);
+      return {
+        symbol: s.symbol,
+        name: s.name,
+        categoryId: s.categoryId,
+        units,
+        boughtUnits: s.boughtUnits,
+        invested: s.invested,
+        withdrawn: s.withdrawn,
+        fees: s.fees,
+        costBasis,
+        avgBuyPrice,
+        entries: s.entries
+      };
+    })
+    .filter((h) => h.units > 0 || h.costBasis > 0)
+    .sort((a, b) => b.costBasis - a.costBasis || b.invested - a.invested);
 
   const invested = funds.reduce((s, f) => s + f.invested, 0);
   const withdrawn = funds.reduce((s, f) => s + f.withdrawn, 0);
@@ -175,7 +257,8 @@ export const buildPortfolio = (txs: Tx[], nameOf: (id: string | null) => string)
     fees,
     received: withdrawn - fees,
     holding: funds.reduce((s, f) => s + f.holding, 0),
-    funds
+    funds,
+    holdings
   };
 };
 

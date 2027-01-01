@@ -1,5 +1,6 @@
 import { computed, reactive, ref } from 'vue';
 import { currentMonth, setCurrency, todayISO } from './format';
+import { market, quoteChangeIn, quotePriceIn, refreshQuotes } from './market';
 import { supabase } from './supabase';
 import { buildPortfolio, computeAccountBalances, goalContributionTotals, isSavingsAccount } from './wallet';
 import type {
@@ -48,6 +49,8 @@ const state = reactive({
   schemaV2Ready: true,
   /** withdrawals, fees, goal links, savings target (schema_v3.sql) */
   schemaV3Ready: false,
+  /** stock symbols & units on transactions (schema_v4.sql) */
+  schemaV4Ready: false,
   userId: '',
   email: '',
   categories: [] as Category[],
@@ -140,6 +143,108 @@ export const effectiveGoal = (g: Goal): Goal => ({
 
 export const portfolio = computed(() => buildPortfolio(state.investTxs, (id) => categoryById(id)?.name ?? 'Uncategorised'));
 
+export interface LiveStockHolding {
+  symbol: string;
+  name: string;
+  units: number;
+  invested: number;
+  withdrawn: number;
+  fees: number;
+  costBasis: number;
+  avgBuyPrice: number;
+  /** live price per share in user's currency (null if quote unavailable) */
+  price: number | null;
+  /** native quote price and currency when stock trades in a foreign currency */
+  nativePrice: number | null;
+  nativeCurrency: string | null;
+  exchange: string;
+  currentValue: number | null;
+  pnl: number | null;
+  pnlPct: number | null;
+  dayChange: number | null;
+  dayChangePct: number | null;
+}
+
+/** Portfolio enriched with live market prices for any stock/ETF holdings. */
+export const livePortfolio = computed(() => {
+  const base = portfolio.value;
+  const targetCurrency = state.settings.currency || 'INR';
+
+  let trackedNetCost = 0;
+  let trackedCostBasis = 0;
+  let trackedMarketValue = 0;
+  let totalDayChange = 0;
+  let hasLiveValues = false;
+
+  const holdings: LiveStockHolding[] = base.holdings.map((h) => {
+    const q = market.quotes[h.symbol];
+    const price = q ? quotePriceIn(q, targetCurrency) : null;
+    const currentValue = price !== null && h.units > 0 ? h.units * price : null;
+    const pnl = currentValue !== null ? currentValue - h.costBasis : null;
+    const pnlPct = pnl !== null && h.costBasis > 0 ? (pnl / h.costBasis) * 100 : null;
+    const dayChange = q && h.units > 0 ? h.units * quoteChangeIn(q, targetCurrency) : null;
+
+    if (currentValue !== null) {
+      hasLiveValues = true;
+      trackedNetCost += Math.max(0, h.invested - h.withdrawn);
+      trackedCostBasis += h.costBasis;
+      trackedMarketValue += currentValue;
+      if (dayChange !== null) totalDayChange += dayChange;
+    }
+
+    return {
+      symbol: h.symbol,
+      name: q?.name || h.name,
+      units: h.units,
+      invested: h.invested,
+      withdrawn: h.withdrawn,
+      fees: h.fees,
+      costBasis: h.costBasis,
+      avgBuyPrice: h.avgBuyPrice,
+      price,
+      nativePrice: q && q.currency !== targetCurrency.toUpperCase() ? q.price : null,
+      nativeCurrency: q && q.currency !== targetCurrency.toUpperCase() ? q.currency : null,
+      exchange: q?.exchange ?? '',
+      currentValue,
+      pnl,
+      pnlPct,
+      dayChange,
+      dayChangePct: q ? q.changePercent : null
+    };
+  });
+
+  holdings.sort((a, b) => (b.currentValue ?? b.costBasis) - (a.currentValue ?? a.costBasis));
+
+  const untrackedHolding = Math.max(0, base.holding - trackedNetCost);
+  const totalCurrentValue = hasLiveValues ? untrackedHolding + trackedMarketValue : base.holding;
+  const totalPnl = hasLiveValues ? trackedMarketValue - trackedCostBasis : 0;
+  const totalPnlPct = hasLiveValues && trackedCostBasis > 0 ? (totalPnl / trackedCostBasis) * 100 : 0;
+
+  return {
+    ...base,
+    holdings,
+    hasLiveValues,
+    trackedCostBasis,
+    trackedMarketValue,
+    untrackedHolding,
+    totalCurrentValue,
+    totalPnl,
+    totalPnlPct,
+    totalDayChange
+  };
+});
+
+/** Refresh live market prices for all stocks/ETFs in the portfolio. */
+export const refreshPortfolioPrices = async (force = false) => {
+  const symbols = portfolio.value.holdings.map((h) => h.symbol);
+  if (!symbols.length) return;
+  await refreshQuotes(symbols, {
+    force,
+    targetCurrency: state.settings.currency || 'INR',
+    apiBase: state.settings.mcp_base_url
+  });
+};
+
 // -------------------------------------------- remember the last payment method
 // Picking an account once should stick: the next entry of the same kind starts on it, instead of
 // silently falling back to whatever account happens to be flagged "default".
@@ -200,7 +305,9 @@ const normalizeTx = (t: Tx): Tx => ({
   ...t,
   amount: Number(t.amount),
   qty: Number(t.qty),
-  fee: t.fee === undefined || t.fee === null ? 0 : Number(t.fee)
+  fee: t.fee === undefined || t.fee === null ? 0 : Number(t.fee),
+  symbol: t.symbol ? String(t.symbol).trim().toUpperCase() : null,
+  units: t.units === undefined || t.units === null ? null : Number(t.units)
 });
 
 const normalizeAccount = (a: Record<string, unknown>): Account => ({
@@ -323,6 +430,12 @@ export const detectSchemaV3 = async () => {
   state.schemaV3Ready = !error;
 };
 
+/** Stock symbol & units columns only exist once schema_v4.sql has been run. */
+export const detectSchemaV4 = async () => {
+  const { error } = await supabase.from('ft_transactions').select('symbol, units').limit(1);
+  state.schemaV4Ready = !error;
+};
+
 export const loadBalanceTxs = async () => {
   if (!state.schemaV2Ready) return;
 
@@ -370,6 +483,7 @@ export const loadInvestments = async () => {
 
   if (error) return fail(error);
   state.investTxs = (rows as Tx[]).map(normalizeTx);
+  void refreshPortfolioPrices();
 };
 
 export const loadBills = async () => {
@@ -538,6 +652,8 @@ export interface NewTx {
   toAccountId?: string | null;
   goalId?: string | null;
   fee?: number;
+  symbol?: string | null;
+  units?: number | null;
 }
 
 export const addTx = async (input: NewTx) => {
@@ -573,6 +689,11 @@ export const addTx = async (input: NewTx) => {
     row.goal_id = input.goalId ?? null;
   }
 
+  if (state.schemaV4Ready) {
+    row.symbol = input.symbol ? input.symbol.trim().toUpperCase() : null;
+    row.units = input.units !== undefined && input.units !== null && input.units > 0 ? input.units : null;
+  }
+
   const { data, error } = await supabase.from('ft_transactions').insert(row).select('*').single();
   if (error) {
     fail(error);
@@ -598,7 +719,10 @@ export const addTx = async (input: NewTx) => {
     });
   }
 
-  if (tx.kind === 'investment' || tx.kind === 'withdrawal') state.investTxs.unshift(tx);
+  if (tx.kind === 'investment' || tx.kind === 'withdrawal') {
+    state.investTxs.unshift(tx);
+    if (tx.symbol) void refreshPortfolioPrices();
+  }
 
   void loadSuggestions();
   if (tx.kind === 'lending' || tx.kind === 'repayment') void loadLendings();
@@ -615,6 +739,8 @@ export interface TxPatch {
   toAccountId?: string | null;
   goalId?: string | null;
   fee?: number;
+  symbol?: string | null;
+  units?: number | null;
 }
 
 /** Edit an existing entry (fix its amount, date, payment method, fund, charges...). */
@@ -634,6 +760,11 @@ export const updateTx = async (id: string, patch: TxPatch) => {
   if (state.schemaV3Ready) {
     if (patch.fee !== undefined) row.fee = patch.fee;
     if (patch.goalId !== undefined) row.goal_id = patch.goalId;
+  }
+
+  if (state.schemaV4Ready) {
+    if (patch.symbol !== undefined) row.symbol = patch.symbol ? patch.symbol.trim().toUpperCase() : null;
+    if (patch.units !== undefined) row.units = patch.units !== null && patch.units > 0 ? patch.units : null;
   }
 
   const { error } = await supabase.from('ft_transactions').update(row).eq('id', id);
@@ -837,16 +968,30 @@ export const deleteGoal = async (id: string) => {
 export const saveRecurring = async (input: Partial<Recurring> & { label: string; kind: Recurring['kind'] }) => {
   const payload: Record<string, unknown> = { user_id: state.userId, ...input };
   if (!state.schemaV3Ready) delete payload.account_id;
+  if (!state.schemaV4Ready) delete payload.symbol;
+  else if (payload.symbol) payload.symbol = String(payload.symbol).trim().toUpperCase();
 
   const { data, error } = await supabase.from('ft_recurring').upsert(payload).select('*').single();
 
   if (error) return fail(error);
 
-  const rec = { ...(data as Recurring), amount: Number(data.amount) };
+  const rec = {
+    ...(data as Recurring),
+    amount: Number(data.amount),
+    symbol: data.symbol ? String(data.symbol).trim().toUpperCase() : null
+  };
   const i = state.recurring.findIndex((r) => r.id === rec.id);
 
   if (i >= 0) state.recurring[i] = rec;
   else state.recurring.push(rec);
+};
+
+/** Stop (active = false) or resume (active = true) a recurring item / SIP without losing past entries. */
+export const setRecurringActive = async (id: string, active: boolean) => {
+  const { error } = await supabase.from('ft_recurring').update({ active }).eq('id', id);
+  if (error) return fail(error);
+  const rec = state.recurring.find((r) => r.id === id);
+  if (rec) rec.active = active;
 };
 
 export const deleteRecurring = async (id: string) => {
@@ -857,13 +1002,29 @@ export const deleteRecurring = async (id: string) => {
 
 /**
  * Post every active recurring item due in `ym` that is not already there.
+ * For investment SIPs linked to a stock or mutual fund (`symbol`), fetches the latest
+ * market price / NAV so the posted installment automatically records its allotted units.
  */
 export const applyRecurring = async (ym: string) => {
   await loadMonth(ym);
   const existing = txOf(ym);
+  const active = state.recurring.filter((x) => x.active);
+
+  // Pre-fetch quotes for any active SIPs that track a live ticker / mutual fund
+  const sipSymbols = active
+    .filter((r) => r.kind === 'investment' && r.symbol)
+    .map((r) => r.symbol!.trim().toUpperCase());
+  if (sipSymbols.length) {
+    await refreshQuotes(sipSymbols, {
+      targetCurrency: state.settings.currency || 'INR',
+      apiBase: state.settings.mcp_base_url
+    });
+  }
+
+  const targetCurrency = state.settings.currency || 'INR';
   let posted = 0;
 
-  for (const r of state.recurring.filter((x) => x.active)) {
+  for (const r of active) {
     const [ay, am] = r.anchor_month.slice(0, 7).split('-').map(Number);
     const [ty, tm] = ym.split('-').map(Number);
     const gap = (ty - ay) * 12 + (tm - am);
@@ -874,10 +1035,22 @@ export const applyRecurring = async (ym: string) => {
     const lastDay = new Date(ty, tm, 0).getDate();
     const day = String(Math.min(r.day_of_month, lastDay)).padStart(2, '0');
 
+    const sym = r.kind === 'investment' && r.symbol ? r.symbol.trim().toUpperCase() : null;
+    let units: number | null = null;
+    if (sym) {
+      const q = market.quotes[sym];
+      const unitPrice = q ? quotePriceIn(q, targetCurrency) : 0;
+      if (unitPrice > 0) {
+        units = Math.round((Number(r.amount) / unitPrice) * 10000) / 10000;
+      }
+    }
+
     await addTx({
       kind: r.kind,
       categoryId: r.category_id,
       accountId: r.account_id ?? undefined,
+      symbol: sym,
+      units,
       note: r.label,
       qty: 1,
       amount: Number(r.amount),
@@ -969,6 +1142,7 @@ export const bootstrap = async () => {
   await loadCategories();
   await loadAccounts();
   await detectSchemaV3();
+  await detectSchemaV4();
   await Promise.all([
     loadRecurring(),
     loadMonth(currentMonth()),
@@ -1006,6 +1180,7 @@ export const signOut = async () => {
   state.settings = { ...DEFAULT_SETTINGS };
   state.schemaV2Ready = true;
   state.schemaV3Ready = false;
+  state.schemaV4Ready = false;
   state.userId = '';
   state.email = '';
   state.viewMonth = currentMonth();

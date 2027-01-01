@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import DeleteButton from '../components/DeleteButton.vue';
 import Icon from '../components/Icon.vue';
 import PaymentPicker from '../components/PaymentPicker.vue';
+import StockPicker from '../components/StockPicker.vue';
 import TopBar from '../components/TopBar.vue';
 import TxEditSheet from '../components/TxEditSheet.vue';
 import { currentMonth, dayLabel, money, monthLabel, todayISO } from '../lib/format';
+import { isMutualFundSymbol, market, quotePriceIn, updatedAgo } from '../lib/market';
+import type { StockQuote } from '../lib/market';
 import {
   accountById,
   addCategory,
@@ -15,12 +18,14 @@ import {
   categoryById,
   deleteRecurring,
   deleteTx,
+  livePortfolio,
   loadInvestments,
   loadMonth,
-  portfolio,
   preferredAccountId,
+  refreshPortfolioPrices,
   rememberAccount,
   saveRecurring,
+  setRecurringActive,
   store
 } from '../lib/store';
 import type { Tx } from '../lib/types';
@@ -40,8 +45,12 @@ const shown = ref(25);
 const categoryId = ref<string | null>(null);
 const accountId = ref<string | null>(preferredAccountId('investment'));
 const goalId = ref('');
+const symbol = ref('');
+const units = ref('');
+const unitsAutoFilled = ref(false);
 const note = ref('');
 const amount = ref('');
+const amountAutoFilled = ref(false);
 const date = ref(todayISO());
 const newCategory = ref('');
 
@@ -49,6 +58,8 @@ const newCategory = ref('');
 const wCategoryId = ref<string | null>(null);
 const wAccountId = ref<string | null>(preferredAccountId('income'));
 const wGoalId = ref('');
+const wSymbol = ref('');
+const wUnits = ref('');
 const wAmount = ref('');
 const wFee = ref('');
 const wNote = ref('');
@@ -57,6 +68,7 @@ const wDate = ref(todayISO());
 // --- SIPs
 const showSip = ref(false);
 const sipLabel = ref('');
+const sipSymbol = ref('');
 const sipAmount = ref('');
 const sipDay = ref('1');
 const sipCategory = ref<string | null>(null);
@@ -71,9 +83,94 @@ onMounted(async () => {
 });
 
 const cats = computed(() => categoriesOf('investment'));
-const sips = computed(() => store.recurring.filter((r) => r.kind === 'investment' && r.active));
-const sipTotal = computed(() => sips.value.reduce((s, r) => s + r.amount, 0));
+const activeSips = computed(() => store.recurring.filter((r) => r.kind === 'investment' && r.active));
+const stoppedSips = computed(() => store.recurring.filter((r) => r.kind === 'investment' && !r.active));
+const sipTotal = computed(() => activeSips.value.reduce((s, r) => s + r.amount, 0));
 const canWithdraw = computed(() => store.schemaV3Ready);
+const heldSymbols = computed(() => livePortfolio.value.holdings.map((h) => h.symbol));
+const currency = computed(() => store.settings.currency || 'INR');
+
+const selectedQuote = computed(() => {
+  const sym = symbol.value.trim().toUpperCase();
+  return sym ? market.quotes[sym] ?? null : null;
+});
+
+const selectedUnitPrice = computed(() =>
+  selectedQuote.value ? quotePriceIn(selectedQuote.value, currency.value) : null
+);
+
+watch(units, (uStr) => {
+  if (unitsAutoFilled.value) return;
+  const u = Number(uStr);
+  if (u > 0 && selectedUnitPrice.value && (!amount.value || amountAutoFilled.value)) {
+    amount.value = String(Math.round(u * selectedUnitPrice.value));
+    amountAutoFilled.value = true;
+  }
+});
+
+watch(amount, (aStr) => {
+  if (amountAutoFilled.value) return;
+  const amt = Number(aStr);
+  if (amt > 0 && selectedUnitPrice.value && selectedUnitPrice.value > 0 && (!units.value || unitsAutoFilled.value)) {
+    units.value = String(Math.round((amt / selectedUnitPrice.value) * 10000) / 10000);
+    unitsAutoFilled.value = true;
+  }
+});
+
+const onStockSelected = (item: { symbol: string; name: string; quote: StockQuote | null }) => {
+  if (!note.value.trim() && item.name) note.value = item.name;
+  const unitPrice = item.quote ? quotePriceIn(item.quote, currency.value) : 0;
+  const u = Number(units.value);
+  const amt = Number(amount.value);
+  if (u > 0 && unitPrice > 0 && (!amount.value || amountAutoFilled.value)) {
+    amount.value = String(Math.round(u * unitPrice));
+    amountAutoFilled.value = true;
+  } else if (amt > 0 && unitPrice > 0 && (!units.value || unitsAutoFilled.value)) {
+    units.value = String(Math.round((amt / unitPrice) * 10000) / 10000);
+    unitsAutoFilled.value = true;
+  }
+};
+
+const onSipStockSelected = (item: { symbol: string; name: string }) => {
+  if (!sipLabel.value.trim() && item.name) {
+    sipLabel.value = item.name.split(' - ')[0];
+  }
+};
+
+const calcUnitsFromAmount = () => {
+  const amt = Number(amount.value);
+  if (amt > 0 && selectedUnitPrice.value && selectedUnitPrice.value > 0) {
+    units.value = String(Math.round((amt / selectedUnitPrice.value) * 10000) / 10000);
+    unitsAutoFilled.value = true;
+  }
+};
+
+const holdingDisplayName = (h: { symbol: string; name: string }) =>
+  isMutualFundSymbol(h.symbol) ? h.name : h.symbol.replace(/\.[A-Z]+$/, '');
+
+const holdingAvatar = (h: { symbol: string }) =>
+  isMutualFundSymbol(h.symbol) ? 'MF' : h.symbol.replace(/\.[A-Z]+$/, '').slice(0, 3);
+
+const symbolLabel = (sym?: string | null) => {
+  if (!sym) return '';
+  if (isMutualFundSymbol(sym)) {
+    return market.quotes[sym]?.name?.split(' - ')[0] ?? sym;
+  }
+  return sym.replace(/\.[A-Z]+$/, '');
+};
+
+const formatPrice = (n: number) => {
+  const sym = currency.value === 'INR' ? '₹' : `${currency.value} `;
+  return `${sym}${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+};
+
+const formatUnits = (n: number) =>
+  Number.isInteger(n) ? String(n) : n.toLocaleString('en-IN', { maximumFractionDigits: 4 });
+
+const refreshPrices = async () => {
+  await refreshPortfolioPrices(true);
+  if (!market.error) flash('Prices updated');
+};
 
 const thisMonthInvested = computed(() =>
   store.investTxs
@@ -110,6 +207,8 @@ const save = async () => {
     categoryId: categoryId.value,
     accountId: accountId.value,
     goalId: goalId.value || null,
+    symbol: symbol.value.trim().toUpperCase() || null,
+    units: Number(units.value) > 0 ? Number(units.value) : null,
     note: note.value,
     qty: 1,
     amount: value,
@@ -120,8 +219,12 @@ const save = async () => {
 
   rememberAccount('investment', accountId.value);
   flash(`Invested ${money(value)}`);
+  symbol.value = '';
+  units.value = '';
+  unitsAutoFilled.value = false;
   note.value = '';
   amount.value = '';
+  amountAutoFilled.value = false;
   goalId.value = '';
 };
 
@@ -135,6 +238,8 @@ const withdraw = async () => {
     categoryId: wCategoryId.value,
     accountId: wAccountId.value,
     goalId: wGoalId.value || null,
+    symbol: wSymbol.value.trim().toUpperCase() || null,
+    units: Number(wUnits.value) > 0 ? Number(wUnits.value) : null,
     note: wNote.value,
     qty: 1,
     amount: value,
@@ -146,6 +251,8 @@ const withdraw = async () => {
 
   rememberAccount('income', wAccountId.value);
   flash(`Withdrew ${money(value)} · received ${money(value - fee)}`);
+  wSymbol.value = '';
+  wUnits.value = '';
   wNote.value = '';
   wAmount.value = '';
   wFee.value = '';
@@ -161,6 +268,7 @@ const saveSip = async () => {
     kind: 'investment',
     category_id: sipCategory.value,
     account_id: sipAccountId.value,
+    symbol: sipSymbol.value.trim().toUpperCase() || null,
     amount: value,
     every_n_months: 1,
     day_of_month: Math.min(28, Math.max(1, Number(sipDay.value) || 1)),
@@ -169,9 +277,15 @@ const saveSip = async () => {
   });
 
   sipLabel.value = '';
+  sipSymbol.value = '';
   sipAmount.value = '';
   showSip.value = false;
   flash('SIP saved');
+};
+
+const toggleSip = async (id: string, active: boolean) => {
+  await setRecurringActive(id, active);
+  flash(active ? 'SIP resumed' : 'SIP stopped — past units stay tracked');
 };
 
 const post = async () => {
@@ -186,31 +300,104 @@ const post = async () => {
 
     <!-- all-time position -->
     <section class="hero" style="background: linear-gradient(135deg, #6f42c1, #3b2a96)">
-      <div class="k">Currently invested (cost)</div>
-      <div class="big">{{ money(portfolio.holding) }}</div>
+      <div class="row" style="position: relative; z-index: 1; justify-content: space-between; align-items: center">
+        <div class="k">{{ livePortfolio.hasLiveValues ? 'Current market value' : 'Currently invested (cost)' }}</div>
+        <button
+          v-if="livePortfolio.holdings.length"
+          type="button"
+          class="hero-refresh"
+          :disabled="market.loading"
+          aria-label="Refresh stock prices"
+          @click="refreshPrices"
+        >
+          <Icon name="refresh" :size="14" :class="{ spin: market.loading }" />
+          {{ market.loading ? 'Updating…' : updatedAgo(market.lastUpdated) || 'Refresh' }}
+        </button>
+      </div>
+
+      <div class="big">{{ money(livePortfolio.totalCurrentValue) }}</div>
+
+      <div v-if="livePortfolio.hasLiveValues" class="pnl-row">
+        <span class="pnl-badge" :class="livePortfolio.totalPnl >= 0 ? 'up' : 'down'">
+          {{ livePortfolio.totalPnl >= 0 ? '+' : '' }}{{ money(livePortfolio.totalPnl) }}
+          ({{ livePortfolio.totalPnl >= 0 ? '+' : '' }}{{ livePortfolio.totalPnlPct.toFixed(1) }}%)
+        </span>
+        <span v-if="livePortfolio.totalDayChange" class="k">
+          Today {{ livePortfolio.totalDayChange >= 0 ? '+' : '' }}{{ money(livePortfolio.totalDayChange) }}
+        </span>
+      </div>
 
       <div class="split">
         <div>
-          <div class="k">Total invested</div>
-          <div class="v">{{ money(portfolio.invested) }}</div>
+          <div class="k">{{ livePortfolio.hasLiveValues ? 'Invested (cost)' : 'Total invested' }}</div>
+          <div class="v">{{ money(livePortfolio.hasLiveValues ? livePortfolio.holding : livePortfolio.invested) }}</div>
         </div>
         <div>
           <div class="k">Withdrawn</div>
-          <div class="v">{{ money(portfolio.withdrawn) }}</div>
+          <div class="v">{{ money(livePortfolio.withdrawn) }}</div>
         </div>
       </div>
 
       <div class="row" style="position: relative; z-index: 1; justify-content: space-between; margin-top: 10px">
         <span class="k">{{ monthLabel(ym) }}: +{{ money(thisMonthInvested) }}</span>
-        <span v-if="portfolio.fees" class="k">Charges paid: {{ money(portfolio.fees) }}</span>
+        <span v-if="livePortfolio.fees" class="k">Charges paid: {{ money(livePortfolio.fees) }}</span>
       </div>
     </section>
 
+    <!-- live stock & mutual fund holdings -->
+    <template v-if="livePortfolio.holdings.length">
+      <div class="section-title">
+        Stocks &amp; funds · live market
+        <button class="link" :disabled="market.loading" @click="refreshPrices">
+          {{ market.loading ? 'Updating…' : 'Refresh' }}
+        </button>
+      </div>
+
+      <div v-if="market.error" class="panel tiny c-expense" style="margin-bottom: 10px">
+        {{ market.error }}
+      </div>
+
+      <div class="panel list">
+        <div v-for="h in livePortfolio.holdings" :key="h.symbol" class="item t-invest">
+          <span class="avatar stock-av">{{ holdingAvatar(h) }}</span>
+          <div class="body">
+            <div class="title stock-title">
+              <span class="stock-name">{{ holdingDisplayName(h) }}</span>
+              <span v-if="h.price !== null" class="tiny muted" style="font-weight: 500; flex: none">
+                {{ isMutualFundSymbol(h.symbol) ? 'NAV ' : '' }}{{ formatPrice(h.price) }}
+                <span
+                  v-if="!isMutualFundSymbol(h.symbol) && h.dayChangePct !== null"
+                  :class="h.dayChangePct >= 0 ? 'c-income' : 'c-expense'"
+                >
+                  {{ h.dayChangePct >= 0 ? '+' : '' }}{{ h.dayChangePct.toFixed(1) }}%
+                </span>
+              </span>
+            </div>
+            <div class="meta">
+              <template v-if="h.units > 0">
+                {{ formatUnits(h.units) }} {{ isMutualFundSymbol(h.symbol) ? 'units' : 'sh' }} · avg
+                {{ formatPrice(h.avgBuyPrice) }} · cost {{ money(h.costBasis) }}
+              </template>
+              <template v-else>
+                Cost {{ money(h.costBasis) }} · edit entry to add {{ isMutualFundSymbol(h.symbol) ? 'units' : 'shares' }}
+              </template>
+            </div>
+          </div>
+          <div class="stock-val">
+            <div class="amt c-invest">{{ money(h.currentValue ?? h.costBasis) }}</div>
+            <div v-if="h.pnl !== null && h.pnlPct !== null" class="tiny" :class="h.pnl >= 0 ? 'c-income' : 'c-expense'">
+              {{ h.pnl >= 0 ? '+' : '' }}{{ money(h.pnl) }} ({{ h.pnl >= 0 ? '+' : '' }}{{ h.pnlPct.toFixed(1) }}%)
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <!-- by fund -->
-    <template v-if="portfolio.funds.length">
+    <template v-if="livePortfolio.funds.length">
       <div class="section-title">By fund</div>
       <div class="panel list">
-        <div v-for="f in portfolio.funds" :key="f.id" class="item t-invest">
+        <div v-for="f in livePortfolio.funds" :key="f.id" class="item t-invest">
           <span class="avatar">{{ f.name.charAt(0) }}</span>
           <div class="body">
             <div class="title">{{ f.name }}</div>
@@ -257,11 +444,43 @@ const post = async () => {
 
       <PaymentPicker v-model="accountId" label="Paid from" allow-none none-label="Old / no account" :date="date" />
 
+      <template v-if="store.schemaV4Ready">
+        <StockPicker v-model="symbol" :quick-symbols="heldSymbols" @select="onStockSelected" />
+
+        <label v-if="symbol" class="field">
+          <div class="row" style="justify-content: space-between">
+            <span>{{ isMutualFundSymbol(symbol) ? 'Units allotted' : 'Shares / units' }}</span>
+            <button
+              v-if="Number(amount) > 0 && selectedUnitPrice"
+              type="button"
+              class="link"
+              @click="calcUnitsFromAmount"
+            >
+              Calc from amount
+            </button>
+          </div>
+          <input
+            v-model="units"
+            class="input"
+            inputmode="decimal"
+            :placeholder="isMutualFundSymbol(symbol) ? 'auto-calculated from NAV' : 'e.g. 5'"
+            @input="unitsAutoFilled = false"
+          />
+        </label>
+      </template>
+
       <label class="field">
         <span>Amount</span>
         <div class="amount-field">
           <span class="cur">₹</span>
-          <input v-model="amount" inputmode="decimal" placeholder="0" enterkeyhint="done" @keyup.enter="save" />
+          <input
+            v-model="amount"
+            inputmode="decimal"
+            placeholder="0"
+            enterkeyhint="done"
+            @input="amountAutoFilled = false"
+            @keyup.enter="save"
+          />
         </div>
       </label>
 
@@ -287,6 +506,10 @@ const post = async () => {
       <button class="btn primary block lg" :disabled="!Number(amount)" @click="save">
         <Icon name="check" :size="20" /> Add investment
       </button>
+
+      <p v-if="!store.schemaV4Ready" class="tiny muted" style="margin: 10px 0 0">
+        For live stock market values, run <code>tracker/supabase/schema_v4.sql</code> once in the Supabase SQL Editor.
+      </p>
     </div>
 
     <div v-else class="panel">
@@ -311,6 +534,14 @@ const post = async () => {
         </div>
 
         <PaymentPicker v-model="wAccountId" label="Received into" allow-none none-label="Not tracked" :date="wDate" />
+
+        <template v-if="store.schemaV4Ready">
+          <StockPicker v-model="wSymbol" label="Stock sold (optional)" :quick-symbols="heldSymbols" />
+          <label v-if="wSymbol" class="field">
+            <span>Shares sold</span>
+            <input v-model="wUnits" class="input" inputmode="decimal" placeholder="e.g. 2" />
+          </label>
+        </template>
 
         <div class="grid2">
           <label class="field">
@@ -360,33 +591,65 @@ const post = async () => {
     </div>
 
     <div class="panel">
-      <div v-if="!sips.length && !showSip" class="muted tiny">
-        Add each fund once, then post them all every month with one tap.
+      <div v-if="!activeSips.length && !stoppedSips.length && !showSip" class="muted tiny">
+        Add each SIP once (linked to its mutual fund or stock), then post them every month with one tap.
       </div>
 
-      <div v-if="sips.length" class="list">
-        <div v-for="r in sips" :key="r.id" class="item t-invest">
+      <div v-if="activeSips.length" class="list">
+        <div v-for="r in activeSips" :key="r.id" class="item t-invest">
           <span class="avatar"><Icon name="repeat" :size="18" /></span>
           <div class="body">
             <div class="title">{{ r.label }}</div>
             <div class="meta">
-              {{ categoryById(r.category_id)?.name ?? 'Uncategorised' }} · day {{ r.day_of_month
+              {{ categoryById(r.category_id)?.name ?? 'Uncategorised'
+              }}<template v-if="r.symbol"> · {{ symbolLabel(r.symbol) }}</template> · day {{ r.day_of_month
               }}<template v-if="accountById(r.account_id)"> · {{ accountById(r.account_id)?.name }}</template>
             </div>
           </div>
           <div class="amt">{{ money(r.amount) }}</div>
+          <button type="button" class="btn sm sip-btn" @click="toggleSip(r.id, false)">Stop</button>
           <DeleteButton label="Delete SIP" @confirm="deleteRecurring(r.id)" />
         </div>
       </div>
 
-      <button v-if="sips.length" class="btn primary block" style="margin-top: 10px" @click="post">
+      <button v-if="activeSips.length" class="btn primary block" style="margin-top: 10px" @click="post">
         Post to {{ monthLabel(ym) }}
       </button>
 
+      <div v-if="stoppedSips.length" class="stopped-wrap">
+        <div class="tiny muted" style="margin-bottom: 6px">
+          Stopped SIPs · past units remain invested and keep updating
+        </div>
+        <div class="list">
+          <div v-for="r in stoppedSips" :key="r.id" class="item stopped-item">
+            <span class="avatar"><Icon name="repeat" :size="18" /></span>
+            <div class="body">
+              <div class="title">
+                {{ r.label }} <span class="stopped-pill">Stopped</span>
+              </div>
+              <div class="meta">
+                {{ money(r.amount) }}/mo<template v-if="r.symbol"> · {{ symbolLabel(r.symbol) }}</template>
+              </div>
+            </div>
+            <button type="button" class="btn sm sip-btn" @click="toggleSip(r.id, true)">Resume</button>
+            <DeleteButton label="Delete SIP" @confirm="deleteRecurring(r.id)" />
+          </div>
+        </div>
+      </div>
+
       <div v-if="showSip" style="margin-top: 14px">
+        <StockPicker
+          v-if="store.schemaV4Ready"
+          v-model="sipSymbol"
+          default-kind="mf"
+          label="Link mutual fund / stock (for live NAV)"
+          :quick-symbols="heldSymbols"
+          @select="onSipStockSelected"
+        />
+
         <label class="field">
           <span>Fund name</span>
-          <input v-model="sipLabel" class="input" placeholder="Nifty 50 index fund" />
+          <input v-model="sipLabel" class="input" placeholder="Parag Parikh Flexi Cap / Nifty 50" />
         </label>
 
         <div class="grid2">
@@ -426,7 +689,8 @@ const post = async () => {
         <div class="body">
           <div class="title">{{ t.note || categoryById(t.category_id)?.name }}</div>
           <div class="meta">
-            {{ t.kind === 'withdrawal' ? 'Withdrawal' : categoryById(t.category_id)?.name }} ·
+            {{ t.kind === 'withdrawal' ? 'Withdrawal' : categoryById(t.category_id)?.name
+            }}<template v-if="t.symbol"> · {{ symbolLabel(t.symbol) }}<template v-if="t.units"> ({{ formatUnits(t.units) }} {{ isMutualFundSymbol(t.symbol) ? 'u' : 'sh' }})</template></template> ·
             {{ accountById(t.account_id)?.name ?? 'no account' }} · {{ dateLabel(t.occurred_on)
             }}<template v-if="t.kind === 'withdrawal' && t.fee"> · charges {{ money(t.fee) }}</template>
           </div>
@@ -498,5 +762,115 @@ const post = async () => {
 
 .icon-btn:active {
   background: var(--surface-2);
+}
+
+.hero-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hero-refresh:disabled {
+  opacity: 0.7;
+}
+
+.pnl-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.pnl-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pnl-badge.up {
+  background: rgba(53, 208, 127, 0.22);
+  color: #b9ffd8;
+}
+
+.pnl-badge.down {
+  background: rgba(255, 107, 107, 0.24);
+  color: #ffd0d0;
+}
+
+.stock-av {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.stock-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stock-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stock-val {
+  text-align: right;
+  flex: none;
+}
+
+.sip-btn {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.stopped-wrap {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.stopped-item {
+  opacity: 0.72;
+}
+
+.stopped-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

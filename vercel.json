@@ -5,7 +5,8 @@
   "buildCommand": "cd tracker && npm run build",
   "outputDirectory": "tracker/dist",
   "functions": {
-    "api/mcp.ts": { "maxDuration": 30 }
+    "api/mcp.ts": { "maxDuration": 30 },
+    "api/quote.ts": { "maxDuration": 15 }
   },
   "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
 }

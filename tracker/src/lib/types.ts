@@ -76,6 +76,10 @@ export interface Tx {
   goal_id?: string | null;
   /** charges on a withdrawal; the receiving account gets amount - fee */
   fee?: number;
+  /** market ticker symbol for stocks / ETFs (e.g. TCS.NS, RELIANCE.NS, AAPL) */
+  symbol?: string | null;
+  /** number of shares / units bought (investment) or sold (withdrawal) */
+  units?: number | null;
   note: string;
   qty: number;
   amount: number;
@@ -96,6 +100,8 @@ export interface Recurring {
   anchor_month: string;
   active: boolean;
   account_id?: string | null;
+  /** optional stock / ETF / mutual fund ticker (e.g. TCS.NS or MF:122639) for SIPs */
+  symbol?: string | null;
 }
 
 export interface Settings {
