@@ -61,6 +61,7 @@ const wGoalId = ref('');
 const wSymbol = ref('');
 const wUnits = ref('');
 const wAmount = ref('');
+const wAmountAutoFilled = ref(false);
 const wFee = ref('');
 const wNote = ref('');
 const wDate = ref(todayISO());
@@ -89,6 +90,49 @@ const sipTotal = computed(() => activeSips.value.reduce((s, r) => s + r.amount, 
 const canWithdraw = computed(() => store.schemaV3Ready);
 const heldSymbols = computed(() => livePortfolio.value.holdings.map((h) => h.symbol));
 const currency = computed(() => store.settings.currency || 'INR');
+
+const selectedWithdrawHolding = computed(() =>
+  wSymbol.value ? livePortfolio.value.holdings.find((h) => h.symbol === wSymbol.value) ?? null : null
+);
+
+const wUnitsExceedHeld = computed(() => {
+  const h = selectedWithdrawHolding.value;
+  const u = Number(wUnits.value);
+  return !!h && h.units > 0 && u > h.units + 0.0001;
+});
+
+watch(wUnits, (uStr) => {
+  const h = selectedWithdrawHolding.value;
+  const u = Number(uStr);
+  if (h && h.price && u > 0 && (!wAmount.value || wAmountAutoFilled.value)) {
+    wAmount.value = String(Math.round(u * h.price));
+    wAmountAutoFilled.value = true;
+  }
+});
+
+const pickWithdrawHolding = (sym: string) => {
+  wSymbol.value = sym;
+  wUnits.value = '';
+  if (wAmountAutoFilled.value) {
+    wAmount.value = '';
+    wAmountAutoFilled.value = false;
+  }
+  const h = livePortfolio.value.holdings.find((x) => x.symbol === sym);
+  if (h) {
+    if (h.categoryId) wCategoryId.value = h.categoryId;
+    if (!wNote.value.trim()) wNote.value = holdingDisplayName(h);
+  }
+};
+
+const sellAllUnits = () => {
+  const h = selectedWithdrawHolding.value;
+  if (!h || h.units <= 0) return;
+  wUnits.value = String(h.units);
+  if (h.price) {
+    wAmount.value = String(Math.round(h.units * h.price));
+    wAmountAutoFilled.value = true;
+  }
+};
 
 const selectedQuote = computed(() => {
   const sym = symbol.value.trim().toUpperCase();
@@ -231,7 +275,7 @@ const save = async () => {
 const withdraw = async () => {
   const value = Number(wAmount.value);
   const fee = Number(wFee.value) || 0;
-  if (!Number.isFinite(value) || value <= 0 || fee < 0 || fee > value) return;
+  if (!Number.isFinite(value) || value <= 0 || fee < 0 || fee > value || wUnitsExceedHeld.value) return;
 
   const tx = await addTx({
     kind: 'withdrawal',
@@ -255,6 +299,7 @@ const withdraw = async () => {
   wUnits.value = '';
   wNote.value = '';
   wAmount.value = '';
+  wAmountAutoFilled.value = false;
   wFee.value = '';
   wGoalId.value = '';
 };
@@ -535,18 +580,83 @@ const post = async () => {
 
         <PaymentPicker v-model="wAccountId" label="Received into" allow-none none-label="Not tracked" :date="wDate" />
 
-        <template v-if="store.schemaV4Ready">
-          <StockPicker v-model="wSymbol" label="Stock sold (optional)" :quick-symbols="heldSymbols" />
-          <label v-if="wSymbol" class="field">
-            <span>Shares sold</span>
-            <input v-model="wUnits" class="input" inputmode="decimal" placeholder="e.g. 2" />
+        <template v-if="store.schemaV4Ready && livePortfolio.holdings.length">
+          <div class="field">
+            <span>Selling from your holdings</span>
+            <div class="chips scroll">
+              <button
+                type="button"
+                class="chip"
+                :class="{ on: !wSymbol }"
+                @click="pickWithdrawHolding('')"
+              >
+                Other / untracked
+              </button>
+              <button
+                v-for="h in livePortfolio.holdings"
+                :key="h.symbol"
+                type="button"
+                class="chip"
+                :class="{ on: wSymbol === h.symbol }"
+                @click="pickWithdrawHolding(h.symbol)"
+              >
+                {{ symbolLabel(h.symbol) }}
+                <template v-if="h.units > 0">
+                  · {{ formatUnits(h.units) }} {{ isMutualFundSymbol(h.symbol) ? 'u' : 'sh' }}
+                </template>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="selectedWithdrawHolding" class="holding-summary">
+            <div class="tiny muted">
+              Holding
+              <strong style="color: var(--text)">
+                {{ formatUnits(selectedWithdrawHolding.units) }}
+                {{ isMutualFundSymbol(selectedWithdrawHolding.symbol) ? 'units' : 'shares' }}
+              </strong>
+              <template v-if="selectedWithdrawHolding.price !== null">
+                · {{ isMutualFundSymbol(selectedWithdrawHolding.symbol) ? 'NAV ' : '' }}{{ formatPrice(selectedWithdrawHolding.price) }}
+                · value <strong style="color: var(--text)">{{ money(selectedWithdrawHolding.currentValue ?? selectedWithdrawHolding.costBasis) }}</strong>
+              </template>
+            </div>
+          </div>
+
+          <label v-if="selectedWithdrawHolding" class="field">
+            <div class="row" style="justify-content: space-between">
+              <span>{{ isMutualFundSymbol(selectedWithdrawHolding.symbol) ? 'Units redeemed' : 'Shares sold' }}</span>
+              <button
+                v-if="selectedWithdrawHolding.units > 0"
+                type="button"
+                class="link"
+                @click="sellAllUnits"
+              >
+                Sell all ({{ formatUnits(selectedWithdrawHolding.units) }})
+              </button>
+            </div>
+            <input
+              v-model="wUnits"
+              class="input"
+              inputmode="decimal"
+              :placeholder="`Max ${formatUnits(selectedWithdrawHolding.units)}`"
+            />
+            <small v-if="wUnitsExceedHeld" class="tiny c-expense">
+              You only hold {{ formatUnits(selectedWithdrawHolding.units) }}
+              {{ isMutualFundSymbol(selectedWithdrawHolding.symbol) ? 'units' : 'shares' }}.
+            </small>
           </label>
         </template>
 
         <div class="grid2">
           <label class="field">
             <span>Amount withdrawn</span>
-            <input v-model="wAmount" class="input" inputmode="decimal" placeholder="0" />
+            <input
+              v-model="wAmount"
+              class="input"
+              inputmode="decimal"
+              placeholder="0"
+              @input="wAmountAutoFilled = false"
+            />
           </label>
           <label class="field">
             <span>Charges / tax</span>
@@ -578,7 +688,11 @@ const post = async () => {
           </select>
         </label>
 
-        <button class="btn primary block lg" :disabled="!Number(wAmount) || Number(wFee) > Number(wAmount)" @click="withdraw">
+        <button
+          class="btn primary block lg"
+          :disabled="!Number(wAmount) || Number(wFee) > Number(wAmount) || wUnitsExceedHeld"
+          @click="withdraw"
+        >
           <Icon name="check" :size="20" /> Record withdrawal
         </button>
       </template>
@@ -862,6 +976,13 @@ const post = async () => {
   font-size: 11px;
   font-weight: 600;
   vertical-align: middle;
+}
+
+.holding-summary {
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--invest-soft);
 }
 
 .spin {

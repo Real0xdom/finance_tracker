@@ -75,7 +75,10 @@ export const store = state;
 export const session = ref<{ id: string; email: string } | null>(null);
 export const knownMonths = ref<string[]>([]);
 export const suggestions = ref<Suggestion[]>([]);
+/** Expense category usage scores (frequency + recency) for smart ranking & auto-selection. */
+export const categoryUsage = ref<Record<string, { uses: number; recentUses: number; lastDate: string }>>({});
 export const outstandingLendings = ref<{ tx: Tx; repaid: number }[]>([]);
+export const outstandingBorrowings = ref<{ tx: Tx; repaid: number }[]>([]);
 
 // ------------------------------------------------------------------- helpers
 const fail = (e: unknown) => {
@@ -146,6 +149,7 @@ export const portfolio = computed(() => buildPortfolio(state.investTxs, (id) => 
 export interface LiveStockHolding {
   symbol: string;
   name: string;
+  categoryId: string | null;
   units: number;
   invested: number;
   withdrawn: number;
@@ -195,6 +199,7 @@ export const livePortfolio = computed(() => {
     return {
       symbol: h.symbol,
       name: q?.name || h.name,
+      categoryId: h.categoryId,
       units: h.units,
       invested: h.invested,
       withdrawn: h.withdrawn,
@@ -597,44 +602,66 @@ export const loadKnownMonths = async () => {
 };
 
 /**
- * Every category+note pair entered before, ranked by how often it is used. This is
- * what makes entry fast: "eggs" is one search away instead of a scroll through
- * every category.
+ * Every category+note pair entered before, ranked by frequency + recency so both
+ * frequent habits and recent purchases are one tap away. Also builds per-category
+ * usage stats so the category chips surface what you actually use.
  */
 export const loadSuggestions = async () => {
   const { data, error } = await supabase
     .from('ft_transactions')
     .select('category_id, note, amount, kind, occurred_on')
-    .neq('note', '')
     .order('occurred_on', { ascending: false })
     .limit(1000);
 
   if (error) return fail(error);
 
-  const map = new Map<string, Suggestion>();
+  const nowMs = Date.now();
+  const daysAgo = (iso: string) => Math.max(0, (nowMs - new Date(`${iso}T00:00:00`).getTime()) / 86_400_000);
 
-  for (const row of data as Pick<Tx, 'category_id' | 'note' | 'amount' | 'kind'>[]) {
+  const map = new Map<string, Suggestion>();
+  const catMap: Record<string, { uses: number; recentUses: number; lastDate: string }> = {};
+
+  for (const row of data as Pick<Tx, 'category_id' | 'note' | 'amount' | 'kind' | 'occurred_on'>[]) {
     if (!row.category_id) continue;
 
-    const key = `${row.category_id}${NOTE_SEP}${row.note.toLowerCase()}`;
+    const age = daysAgo(row.occurred_on);
+    if (row.kind === 'expense') {
+      const c = (catMap[row.category_id] ??= { uses: 0, recentUses: 0, lastDate: row.occurred_on });
+      c.uses += 1;
+      if (age <= 30) c.recentUses += 1;
+      if (row.occurred_on > c.lastDate) c.lastDate = row.occurred_on;
+    }
+
+    if (!row.note?.trim()) continue;
+
+    const key = `${row.category_id}${NOTE_SEP}${row.note.trim().toLowerCase()}`;
     const hit = map.get(key);
 
     if (hit) {
       hit.uses += 1;
+      if (row.occurred_on > hit.lastDate) hit.lastDate = row.occurred_on;
     } else {
       map.set(key, {
         categoryId: row.category_id,
         categoryName: categoryById(row.category_id)?.name ?? '',
         kind: row.kind,
-        note: row.note,
-        // rows arrive newest-first, so the first one seen carries the latest amount
+        note: row.note.trim(),
+        // rows arrive newest-first, so the first one seen carries the latest amount & date
         lastAmount: Number(row.amount),
+        lastDate: row.occurred_on,
         uses: 1
       });
     }
   }
 
-  suggestions.value = [...map.values()].sort((a, b) => b.uses - a.uses);
+  const score = (s: Suggestion) => {
+    const age = daysAgo(s.lastDate);
+    const recencyBoost = age <= 7 ? 5 : age <= 30 ? 2.5 : age <= 90 ? 1 : 0;
+    return s.uses + recencyBoost;
+  };
+
+  categoryUsage.value = catMap;
+  suggestions.value = [...map.values()].sort((a, b) => score(b) - score(a) || b.lastDate.localeCompare(a.lastDate));
 };
 
 // ----------------------------------------------------------------- mutations
@@ -662,7 +689,10 @@ export const addTx = async (input: NewTx) => {
   const resolvedAccountId =
     input.accountId !== undefined
       ? input.accountId
-      : input.kind === 'income' || input.kind === 'repayment' || input.kind === 'withdrawal'
+      : input.kind === 'income' ||
+          input.kind === 'repayment' ||
+          input.kind === 'withdrawal' ||
+          input.kind === 'borrowing'
         ? (defaultIncomeAccount.value?.id ?? null)
         : (defaultExpenseAccount.value?.id ?? null);
 
@@ -725,7 +755,14 @@ export const addTx = async (input: NewTx) => {
   }
 
   void loadSuggestions();
-  if (tx.kind === 'lending' || tx.kind === 'repayment') void loadLendings();
+  if (
+    tx.kind === 'lending' ||
+    tx.kind === 'repayment' ||
+    tx.kind === 'borrowing' ||
+    tx.kind === 'borrow_repayment'
+  ) {
+    void loadLendings();
+  }
 
   return tx;
 };
@@ -1063,14 +1100,14 @@ export const applyRecurring = async (ym: string) => {
   return posted;
 };
 
-// ------------------------------------------------------------------- lending
-/** Money lent out and how much of each has come back. */
+// ------------------------------------------------------------------- lending & borrowing
+/** Money lent out (and recovered) plus money borrowed (and paid back). */
 export const loadLendings = async () => {
   const { rows, error } = await fetchAll((from, to) =>
     supabase
       .from('ft_transactions')
       .select('*')
-      .in('kind', ['lending', 'repayment'])
+      .in('kind', ['lending', 'repayment', 'borrowing', 'borrow_repayment'])
       .order('occurred_on', { ascending: false })
       .order('id')
       .range(from, to)
@@ -1080,12 +1117,20 @@ export const loadLendings = async () => {
 
   const all = (rows as Tx[]).map((t) => ({ ...t, amount: Number(t.amount) }));
   const repays = all.filter((r) => r.kind === 'repayment');
+  const borrowRepays = all.filter((r) => r.kind === 'borrow_repayment');
 
   outstandingLendings.value = all
     .filter((r) => r.kind === 'lending')
     .map((tx) => ({
       tx,
       repaid: repays.filter((r) => r.lend_id === tx.id).reduce((s, r) => s + r.amount, 0)
+    }));
+
+  outstandingBorrowings.value = all
+    .filter((r) => r.kind === 'borrowing')
+    .map((tx) => ({
+      tx,
+      repaid: borrowRepays.filter((r) => r.lend_id === tx.id).reduce((s, r) => s + r.amount, 0)
     }));
 };
 
@@ -1187,6 +1232,8 @@ export const signOut = async () => {
   state.error = '';
   knownMonths.value = [];
   suggestions.value = [];
+  categoryUsage.value = {};
   outstandingLendings.value = [];
+  outstandingBorrowings.value = [];
   setCurrency('INR');
 };

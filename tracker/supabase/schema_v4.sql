@@ -1,7 +1,27 @@
--- Finance tracker v4 schema: live stock / ETF market tracking on investments.
+-- Finance tracker v4 schema: live stock / ETF / mutual fund tracking + borrowing support.
 --
 -- Run once in Supabase dashboard -> SQL Editor -> New query -> paste -> Run (after schema_v3.sql).
 -- Additive: no existing row is changed.
+
+-- ----------------------------------------- transactions: borrowing kinds
+-- 'borrowing'        = money you borrowed from someone (enters your account; NOT income)
+-- 'borrow_repayment' = money you paid back toward a borrowing via lend_id (leaves your account; NOT expense)
+alter table public.ft_transactions drop constraint if exists ft_transactions_kind_check;
+alter table public.ft_transactions
+  add constraint ft_transactions_kind_check
+  check (
+    kind in (
+      'expense',
+      'income',
+      'investment',
+      'lending',
+      'repayment',
+      'borrowing',
+      'borrow_repayment',
+      'transfer',
+      'withdrawal'
+    )
+  );
 
 -- ----------------------------------------- transactions: stock symbol & units
 -- symbol = market ticker (e.g. 'TCS.NS', 'RELIANCE.NS', 'NIFTYBEES.NS', 'AAPL')

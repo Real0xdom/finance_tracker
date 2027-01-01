@@ -12,6 +12,7 @@ import {
   categoryById,
   livePortfolio,
   loadMonth,
+  outstandingBorrowings,
   outstandingLendings,
   store,
   txOf
@@ -27,6 +28,10 @@ const s = computed(() => summarize(ym));
 
 const outstanding = computed(() =>
   outstandingLendings.value.reduce((total, l) => total + Math.max(0, l.tx.amount - l.repaid), 0)
+);
+
+const borrowed = computed(() =>
+  outstandingBorrowings.value.reduce((total, l) => total + Math.max(0, l.tx.amount - l.repaid), 0)
 );
 
 /** The most recent entries, so the home screen shows today's activity. */
@@ -121,14 +126,18 @@ const targets = computed(() => {
 const nextBill = computed(() => upcomingBills(store.bills, 14)[0] ?? null);
 
 const sign = (kind: string) =>
-  kind === 'income' || kind === 'repayment' || kind === 'withdrawal' ? '+' : kind === 'transfer' ? '' : '−';
+  kind === 'income' || kind === 'repayment' || kind === 'withdrawal' || kind === 'borrowing'
+    ? '+'
+    : kind === 'transfer'
+      ? ''
+      : '−';
 
 const tint = (kind: string) =>
   kind === 'income' || kind === 'repayment' || kind === 'withdrawal'
     ? 't-income'
     : kind === 'investment'
       ? 't-invest'
-      : kind === 'lending'
+      : kind === 'lending' || kind === 'borrowing' || kind === 'borrow_repayment'
         ? 't-lend'
         : kind === 'transfer'
           ? 't-accent'
@@ -228,9 +237,11 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
       </button>
 
       <button class="card t-lend" @click="router.push('/lending')">
-        <span class="label">Owed to you</span>
-        <span class="value">{{ money(outstanding) }}</span>
-        <span class="sub">Not counted as spend</span>
+        <span class="label">{{ !outstanding && borrowed ? 'You owe' : 'Owed to you' }}</span>
+        <span class="value">{{ money(!outstanding && borrowed ? borrowed : outstanding) }}</span>
+        <span class="sub">
+          {{ borrowed && outstanding ? `You owe ${money(borrowed)}` : 'Not counted as spend' }}
+        </span>
       </button>
 
       <button class="card t-invest" @click="router.push('/investment')">

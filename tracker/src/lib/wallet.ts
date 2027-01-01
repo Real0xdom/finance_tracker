@@ -88,6 +88,7 @@ export const computeAccountBalances = (accounts: Account[], txs: BalanceTx[]): R
     switch (tx.kind) {
       case 'income':
       case 'repayment':
+      case 'borrowing':
         apply(tx.account_id, tx.occurred_on, amt);
         break;
       case 'withdrawal':
@@ -96,6 +97,7 @@ export const computeAccountBalances = (accounts: Account[], txs: BalanceTx[]): R
       case 'expense':
       case 'investment':
       case 'lending':
+      case 'borrow_repayment':
         apply(tx.account_id, tx.occurred_on, -amt);
         break;
       case 'transfer':

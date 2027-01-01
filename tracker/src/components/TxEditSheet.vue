@@ -53,7 +53,7 @@ const categoryKind = computed(() => {
   const k = props.tx?.kind;
   if (!k || k === 'transfer') return null;
   if (k === 'withdrawal') return 'investment';
-  if (k === 'repayment') return 'lending';
+  if (k === 'repayment' || k === 'borrowing' || k === 'borrow_repayment') return 'lending';
   return k;
 });
 
@@ -64,7 +64,7 @@ const received = computed(() => (Number(f.amount) || 0) - (Number(f.fee) || 0));
 
 const pickerLabel = computed(() => {
   const k = props.tx?.kind;
-  return k === 'income' || k === 'repayment' || k === 'withdrawal' ? 'Received into' : 'Paid with';
+  return k === 'income' || k === 'repayment' || k === 'withdrawal' || k === 'borrowing' ? 'Received into' : 'Paid with';
 });
 
 const save = async () => {

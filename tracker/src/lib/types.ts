@@ -1,4 +1,13 @@
-export type Kind = 'expense' | 'income' | 'investment' | 'lending' | 'repayment' | 'transfer' | 'withdrawal';
+export type Kind =
+  | 'expense'
+  | 'income'
+  | 'investment'
+  | 'lending'
+  | 'repayment'
+  | 'borrowing'
+  | 'borrow_repayment'
+  | 'transfer'
+  | 'withdrawal';
 export type CategoryKind = 'expense' | 'income' | 'investment' | 'lending';
 
 export type AccountType = 'cash' | 'bank' | 'credit_card';
@@ -120,6 +129,7 @@ export interface Suggestion {
   kind: Kind;
   note: string;
   lastAmount: number;
+  lastDate: string;
   uses: number;
 }
 
