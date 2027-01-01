@@ -260,10 +260,12 @@ const initial = (name?: string) => (name ?? '?').trim().charAt(0) || '?';
         </span>
       </button>
 
-      <button class="card t-income" @click="router.push('/income')">
-        <span class="label">Left over</span>
-        <span class="value">{{ money(s.leftover) }}</span>
-        <span class="sub">After spending &amp; saving</span>
+      <button class="card t-income" @click="router.push('/wallet')">
+        <span class="label">Wallet</span>
+        <span class="value">{{ money(totalBankBalance) }}</span>
+        <span class="sub">
+          {{ cardOwed ? `Card owed ${money(cardOwed)}` : `${activeAccounts.length} accounts · tap to update` }}
+        </span>
       </button>
     </div>
 
